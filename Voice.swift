@@ -82,6 +82,11 @@ import Vision
       fail("Allow microphone access in Settings or type.")
       return
     }
+    if locale == "auto" {
+      do { try beginWhisper(locale, update: update, fail: fail) }
+      catch { stop(); fail(error.localizedDescription) }
+      return
+    }
     let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale))
     let forceWhisper = UserDefaults.standard.bool(forKey: "useWhisper")
     if !forceWhisper, !locale.hasPrefix("hi"), let rec = recognizer,

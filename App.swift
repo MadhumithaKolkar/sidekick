@@ -51,19 +51,27 @@ struct Turn: Identifiable {
   let feed: EvaluationFeed
   @Published var traces = [UUID: TurnTrace]()
   private let timer = SpeechTimer()
-  let album = Album()
+  let album: Album
+  let isRehearsal: Bool
   @Published var addLocation = false
   @Published var automaticWeather = false
   var chatHistory = [String]()
   func storePhoto(_ data: Data?, kind: Capture) {
+    let caption = album.caption
+    let incident = album.incidentID
     album.camera = nil
+    if let incident, !safetyActive || book.current?.id != incident {
+      error = "Incident changed. Photo discarded."
+      return
+    }
     guard let data else {
+      feed.emit("Camera", "Capture failed", "No photo saved", online: connected, status: "failed")
       error = "Couldn’t read the photo."
       return
     }
     func save(_ point: CLLocation?) {
       do {
-        let saved = try album.save(data, kind: kind, location: point)
+        let saved = try album.save(data, kind: kind, location: point, caption: caption)
         if kind == .safety { attachSafetyPhoto(saved.id) }
         feed.emit("Camera", "Photo saved", "Local storage only", online: connected)
         turns.append(
@@ -101,10 +109,14 @@ struct Turn: Identifiable {
   var lastNote: UUID?
   let voice = Voice(), monitor = NWPathMonitor()
   var connected: Bool { online && !simulate }
-  var locale: String { db.language == "English" ? "en-IN" : "hi-IN" }
+  @Published var detectedLanguage: String?
+  var replyLanguage: String { detectedLanguage ?? db.language }
+  var locale: String { replyLanguage == "English" ? "en-IN" : "hi-IN" }
   let file: URL
   var writable = true
   init(test: Bool = false) {
+    album = test ? Album(folder: URL.temporaryDirectory.appending(path: UUID().uuidString)) : Album()
+    isRehearsal = test
     feed = EvaluationFeed(test: test)
     file = URL.applicationSupportDirectory.appending(
       path: test ? "rehearsal.json" : "sidekick-v1.json")
@@ -189,7 +201,7 @@ struct Turn: Identifiable {
     }
   }
   func tr(_ en: String, _ hi: String, _ mix: String) -> String {
-    db.language == "English" ? en : db.language == "Hindi" ? hi : mix
+    replyLanguage == "English" ? en : replyLanguage == "Hindi" ? hi : mix
   }
   func scan(_ text: String) {
     feed.emit("Turn", "Read sign", "Camera input isolated from actions", online: connected)
@@ -206,6 +218,11 @@ struct Turn: Identifiable {
   func submit(quiet: Bool = false) async {
     let s = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !s.isEmpty, !busy else { return }
+    detectedLanguage = voice.voiceDraft == s ? SpeechQuality.language(s) : nil
+    voice.voiceDraft = nil
+    if let detectedLanguage {
+      feed.emit("Speech", detectedLanguage, "On-device audio detection and transcript language", online: connected)
+    }
     voice.stop()
     voice.speaker.stopSpeaking(at: .immediate)
     draft = ""
@@ -222,10 +239,19 @@ struct Turn: Identifiable {
     var silent = false
     if safetyActive || Incident.starts(s) {
       if safetyActive && Capture.match(s)?.0 == .safety {
-        await album.open(.safety)
+        if !isRehearsal { await album.open(.safety, timed: true, incident: book.current?.id) }
         return
       }
+      let previous = safetyActive ? book.current : nil
       safetyTurn(s, begin: !safetyActive)
+      if !isRehearsal, book.autoPhoto == true, let item = book.current,
+         item.shouldCapture(s, previous: previous) {
+        feed.emit("Camera", "Safety capture", "Pursuit reported · enabled by user", online: connected)
+        await album.open(.safety, timed: true, incident: item.id)
+        if album.camera == nil {
+          feed.emit("Camera", "No capture", "Camera unavailable", online: connected, status: "failed")
+        }
+      }
       return
     }
     if let task = Topic.detect(s) {
@@ -257,9 +283,12 @@ struct Turn: Identifiable {
         online: connected)
       let answer: String
       if create {
-        await album.open(kind)
+        let timed = kind == .parking || kind == .spot || kind == .safety
+        if !isRehearsal {
+          await album.open(kind, timed: timed, caption: kind == .parking || kind == .spot ? String(s.prefix(240)) : nil)
+        }
         answer =
-          album.camera == nil ? "Camera unavailable." : "Use the shutter to capture when ready."
+          album.camera == nil ? "Camera unavailable." : timed ? "Taking one photo on this phone." : "Use the shutter to capture when ready."
       } else if let record = album.records.first(where: { $0.kind == kind }) {
         album.fix = nil
         album.selection = record
@@ -403,7 +432,7 @@ struct Turn: Identifiable {
       }
       route = "Local · Qwen"
       reason = "Local conversation"
-      if let text = await LocalModel.shared.respond(s, language: db.language, history: chatHistory)
+      if let text = await LocalModel.shared.respond(s, language: replyLanguage, history: chatHistory)
       {
         reply = text
         chatHistory = Array((chatHistory + [s, text]).suffix(4))
@@ -494,7 +523,7 @@ struct Home: View {
       }
       .task(id: a.draft) {
         let value = a.draft
-        guard a.voice.voiceDraft == value, !value.isEmpty, a.safetyActive || Incident.starts(value)
+        guard a.voice.voiceDraft == value, !value.isEmpty, a.safetyActive || Incident.starts(value) || Capture.match(value) != nil
         else {
           return
         }
@@ -506,6 +535,11 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--camera-check") {
+            await Assistant(test: true).cameraChecks()
+            await Assistant(test: true).audioTests()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--phone-bench") {
             await Assistant(test: true).benchModel()
             await Assistant(test: true).runSuite(liveMap: false)

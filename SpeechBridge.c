@@ -9,8 +9,9 @@ void *sk_speech_init(const char *path) {
 #endif
     return whisper_init_from_file_with_params(path,p);
 }
-int sk_speech_decode(void *context,const float *audio,int count,const char *language,char *out,int capacity) {
-    struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+int sk_speech_decode(void *context,const float *audio,int count,const char *language,char *out,int capacity,int retry) {
+    struct whisper_full_params p = whisper_full_default_params(retry ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY);
+    p.beam_search.beam_size=3;
     p.n_threads=4;
     p.no_context=true;
     p.no_timestamps=true;
@@ -20,10 +21,19 @@ int sk_speech_decode(void *context,const float *audio,int count,const char *lang
     p.temperature_inc=0;
     p.greedy.best_of=1;
     p.language=language;
-    if (strcmp(language,"hi")==0) p.initial_prompt="नमस्कार, आप कैसे हैं? मैं ठीक हूँ। आज का दिन अच्छा है।";
+    if (!retry && strcmp(language,"hi")==0) p.initial_prompt="नमस्कार, आप कैसे हैं? मैं ठीक हूँ। आज का दिन अच्छा है।";
     if(whisper_full(context,p,audio,count)!=0 || whisper_full_n_segments(context)<1)return -1;
     const char *text=whisper_full_get_segment_text(context,0);
     if(!text || strlen(text)>=capacity)return -1;
     strlcpy(out,text,capacity);
     return 0;
+}
+
+// Compare the supported speech families. Code switching is refined on the transcript.
+int sk_speech_language(void *context,const float *audio,int count) {
+    if (whisper_pcm_to_mel(context,audio,count,4) != 0) return -1;
+    float probs[256] = {0};
+    if (whisper_lang_max_id() >= 256 || whisper_lang_auto_detect(context,0,4,probs)<0) return -1;
+    float hindi = probs[whisper_lang_id("hi")] + probs[whisper_lang_id("ur")];
+    return hindi > probs[whisper_lang_id("en")] ? 1 : 0;
 }

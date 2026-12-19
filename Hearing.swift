@@ -13,12 +13,16 @@ actor OfflineSpeech {
       ctx = path.withCString { sk_speech_init($0) }
     }
     guard let ctx else { return nil }
-    func transcribe(_ input: [Float]) -> String? {
+    let detected = locale == "auto" ? samples.withUnsafeBufferPointer {
+      sk_speech_language(ctx, $0.baseAddress, Int32($0.count))
+    } : (locale.hasPrefix("hi") ? 1 : 0)
+    guard detected >= 0 else { return nil }
+    let language = detected == 1 ? "hi" : "en"
+    func transcribe(_ input: [Float], retry: Bool = false) -> String? {
       var out = [CChar](repeating: 0, count: 4096)
-      let language = locale.hasPrefix("hi") ? "hi" : "en"
       let status = language.withCString { lang in
         input.withUnsafeBufferPointer {
-          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096)
+          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, retry ? 1 : 0)
         }
       }
       guard status == 0 else { return nil }
@@ -31,9 +35,8 @@ actor OfflineSpeech {
     }
     guard let first = transcribe(samples) else { return nil }
     guard loops(first) else { return first }
-    // Shift frame boundaries once. Never route a decoder loop as a command.
-    guard let retry = transcribe([Float](repeating: 0, count: 4000) + samples
-      + [Float](repeating: 0, count: 8000)), !loops(retry) else { return nil }
+    // Retry once without the initial prompt and with beam search.
+    guard let retry = transcribe(samples, retry: true), !loops(retry) else { return nil }
     return retry
   }
 }
@@ -96,7 +99,7 @@ final class AudioWindow: @unchecked Sendable {
       #else
       let folder = URL.documentsDirectory.appending(path: "SpeechFixtures")
       #endif
-      for (name, locale, label) in [
+      for (name, expectedLocale, label) in [
         ("en", "en-IN", "English"), ("hi", "hi-IN", "Hindi"), ("mix", "hi-IN", "Hinglish"),
         ("hi2", "hi-IN", "Hindi alternate"), ("mix2", "hi-IN", "Hinglish alternate"),
         ("neutral", "en-IN", "Neutral English"),
@@ -111,8 +114,12 @@ final class AudioWindow: @unchecked Sendable {
           try file.read(into: buffer)
           let audio = AudioWindow()
           _ = audio.append(buffer)
-          let text = await OfflineSpeech.shared.decode(audio.finish(), locale: locale) ?? ""
+          let text = await OfflineSpeech.shared.decode(audio.finish(), locale: "auto") ?? ""
           let ms = Int(Date().timeIntervalSince(start) * 1000)
+          let routed = SpeechQuality.language(text) ?? "Unknown"
+          feed.emit("Check", label + " · " + routed, "Automatic speech language family",
+            online: false, status: (expectedLocale == "en-IN" ? routed == "English" :
+              ["Hindi", "Hinglish"].contains(routed)) ? "passed" : "failed")
           let reference = SpeechQuality.words(SpeechQuality.expected[name] ?? "")
           let errors = SpeechQuality.edits(reference, SpeechQuality.words(text))
           feed.emit(
@@ -140,6 +147,19 @@ final class AudioWindow: @unchecked Sendable {
 
 // No audio or transcript is written to the evaluation feed.
 enum SpeechQuality {
+  static func language(_ text: String) -> String? {
+    let words = Set(words(text))
+    guard !words.isEmpty else { return nil }
+    if text.range(of: "[ऀ-ॿ]", options: .regularExpression) != nil {
+      return text.range(of: "[a-zA-Z]{2,}", options: .regularExpression) != nil ||
+        !words.isDisjoint(with: ["फॉलो","अनसेफ","सेफ","हेल्प","पार्किंग","फ्वालो"]) ? "Hinglish" : "Hindi"
+    }
+    if !words.isDisjoint(with: ["mujhe","mera","raha","rahi","hai","haan","kahan","nahi","madad","karo","bachao"]) {
+      return "Hinglish"
+    }
+    return text.range(of: "[a-zA-Z]", options: .regularExpression) == nil ? nil : "English"
+  }
+
   static func edits<T: Equatable>(_ x: [T], _ y: [T]) -> Int {
     var row = Array(0...y.count)
     for (i, a) in x.enumerated() {
@@ -166,10 +186,9 @@ enum SpeechQuality {
       return false
     }
     let w = words(text)
-    let folded = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value != 0x94D })).replacingOccurrences(
-      of: "फवा", with: "फा")
-    if (text.contains("फ्वालो") || folded.contains("फॉलो") || folded.contains("फालो") || folded.contains("फोलो"))
-      && folded.contains("कर") && (folded.range(of: "मुझ|मेर", options: .regularExpression) != nil)
+    if !Set(w).isDisjoint(with: ["फॉलो", "फ्वालो", "फालो", "फोलो"])
+      && w.contains("कर") && !Set(w).isDisjoint(with: ["मुझी", "मुझे", "मेरा", "मेरी", "मेरे", "मुझको"])
+      && !w.contains("नहीं")
     {
       return true
     }

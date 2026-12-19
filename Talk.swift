@@ -50,7 +50,7 @@ struct Talk: View {
       if v.listening {
         v.finish()
       } else {
-        await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
+        await v.start("auto", update: { a.draft = $0 }, fail: { a.error = $0 })
       }
     }
   }
@@ -169,7 +169,7 @@ struct Talk: View {
             ).font(.studio(12)).padding(.horizontal, 11).padding(.vertical, 7).background(
               .black.opacity(0.09), in: Capsule())
             Spacer()
-            Text(a.db.language).font(.studio(13))
+            Text(a.replyLanguage).font(.studio(13))
           }
           Frames(live: v.listening).frame(height: 126).frame(maxWidth: .infinity)
           HStack {
@@ -299,7 +299,7 @@ struct Talk: View {
               if v.listening {
                 v.finish()
               } else {
-                await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
+                await v.start("auto", update: { a.draft = $0 }, fail: { a.error = $0 })
               }
             }
           } label: {

@@ -301,7 +301,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Read printed text on this device.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Read signs and capture parking, places or safety photos on this phone.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Save local waypoints or download a nearby map when you enable safety maps.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Speak to Sidekick on this device.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe speech on this device only.";
@@ -324,7 +324,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Read printed text on this device.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Read signs and capture parking, places or safety photos on this phone.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Save local waypoints or download a nearby map when you enable safety maps.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Speak to Sidekick on this device.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe speech on this device only.";

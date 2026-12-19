@@ -1,9 +1,9 @@
 import SwiftUI
+import AVFoundation
 
 struct Library: View {
   @ObservedObject var a: Assistant
   @Binding var tab: Int
-  @AppStorage("useWhisper") private var useWhisper = false
   @State private var query = ""
   @State private var editing: Note?
   @State private var filter = 0
@@ -170,10 +170,29 @@ struct Library: View {
     Group {
       Text("Voice & language").eyebrow()
       VStack(spacing: 16) {
-        Picker("Language", selection: $a.db.language) {
+        Picker("Fallback language", selection: $a.db.language) {
           ForEach(["English", "Hindi", "Hinglish"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented)
-        Toggle("Use Whisper for English", isOn: $useWhisper)
+        Text("Automatic speech language · The selection above is for typing and unclear speech.").font(.caption).foregroundStyle(Color.muted)
+        Toggle("Hands-free safety photo", isOn: Binding(
+          get: { a.book.autoPhoto == true },
+          set: { enabled in
+            if !enabled {
+              a.book.autoPhoto = false
+              a.saveSafety()
+            } else {
+              Task {
+                guard await AVCaptureDevice.requestAccess(for: .video) else {
+                  a.error = "Allow camera access in Settings before enabling hands-free photos."
+                  return
+                }
+                a.book.autoPhoto = true
+                a.saveSafety()
+              }
+            }
+          }))
+        Text("When you report being followed, Sidekick opens the rear camera and takes one photo after 2 seconds. The shutter may be audible. Photos stay here until you choose to share.")
+          .font(.caption).foregroundStyle(Color.muted)
         Toggle("Speak safety prompts", isOn: $a.book.speak).onChange(of: a.book.speak) {
           a.saveSafety()
         }
@@ -183,7 +202,7 @@ struct Library: View {
         Divider()
         Toggle("Warm acknowledgments", isOn: $a.db.warm)
         Text(
-          "Hindi and Hinglish use multilingual Whisper offline. English uses on-device recognition with Whisper fallback."
+          "Whisper detects English and Hindi on your phone each turn. Mixed language cues help select Hinglish replies."
         ).font(.footnote).foregroundStyle(Color.muted)
       }.card()
       Text("Privacy").eyebrow()

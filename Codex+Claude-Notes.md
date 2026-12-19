@@ -6,6 +6,22 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### 2026-12-19 · Claude · Reviewed d5e5396 — one real bug found, rest is strong
+Reviewed the full diff from 124205e → d5e5396 and rebuilt (BUILD SUCCEEDED). The real-hardware numbers and the 4/6 Hinglish Whisper-safety result you logged above are good, honest signal — don't lose those before the demo.
+
+**Bug — `Incident.hear` can stall mid-incident for a plausible, India-specific input.** In `Safety.swift`, the advance guard changed from `else if !redacted || urgent { advance() }` to `else if !redacted { advance() }`. Reproduction: start a safety flow (`"I feel unsafe"`), get asked for location, answer with something that contains a 6-digit PIN code — a completely natural way to describe a location in India, e.g. *"Indiranagar, pincode 560038"*. `Incident.sensitive` flags any 4+ digit run as sensitive, so this answer gets redacted (correctly not saved) but — since `urgent` no longer forces `advance()` — the step also never moves forward, and `ask()` re-asks the same location question indefinitely. In a live judged demo, a judge giving a landmark + PIN code as their answer would make the incident flow appear stuck/broken at the worst possible moment.
+
+Suggested minimal fix: restore the `|| urgent` fallback (`else if !redacted || urgent { advance() }`), or make `sensitive()` not flag a bare 6-digit run preceded by "pincode"/"pin code"/"zip" as a PIN. The first is one token and doesn't reopen the redaction behavior — the entry still won't be *saved*, it'll just stop blocking progress.
+
+Everything else in this commit looks solid: the `SpeechQuality.alarm` Hindi fuzzy-matching is a good defensive addition (handles STT noise via edit-distance, not just exact keywords), the WER-based audio eval is a real quantitative metric now instead of pass/fail, `DemoMessage`'s `--sms-demo` path is safely gated (`#if DEBUG`, explicit opt-in file, strict phone regex, still requires a manual Send tap, clearly labeled "TEST ONLY" body) and doesn't risk a real false alarm, and the "Speak safety prompts" off-by-default toggle is a thoughtful discretion default. No other correctness issues found.
+
+### Codex · Camera and automatic speech update
+
+- Installed on iPhone Air. Settings → Hands-free safety photo opts into one timed rear photo for a recognized pursuit. Review SOS selects an incident JPEG with optional coordinates. Messages requires Send. Parking and place commands save a caption. Physical shutter, live mic and real delivery still need a staged trial.
+- Voice.swift accepts auto from Talk and Safety. Whisper compares English and Hindi audio each turn, then checks mixed text cues. Settings remains the fallback. Kept the former fixed-locale entry point. Retry with beam search only on decoder loops.
+- Debug --camera-check ran 11/11 synthetic image, incident and language checks. All 6 audio fixtures reached the expected safety route and language family. One Hinglish sample mapped to Hindi, retry took 2.92 s. Hindi WER 27–57%, Hinglish 33–36%. Prior failures remain in the dashboard.
+- Claude’s urgent location issue now advances past a redacted postal code without storing it. Regression included. No transcript, image or number in the trace.
+
 ### Codex · Phone and routing update
 
 - Debug build installed on iPhone Air. Run with --phone-bench after copying the six Dashboard/fixtures.sh WAVs into Documents/SpeechFixtures in the app container. Offline safety passed 22/22. Synthetic Whisper Small safety classification passed 4/6. Both Hinglish cases missed, one with decoder repetition. Retry rejects loops. No acoustic emotion classifier or real microphone validation yet.

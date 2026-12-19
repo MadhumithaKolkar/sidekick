@@ -109,8 +109,15 @@ struct Incident: Codable, Identifiable {
       s,
       [
         "following me", "follow kar", "पीछा", "peecha", "pichha", "being followed", "stalking me",
-        "tailing me", "followed me",
+        "tailing me", "followed me", "followin me",
       ])
+  }
+  func shouldCapture(_ raw: String, previous: Incident?) -> Bool {
+    let s = Self.normalized(raw)
+    return followed && !paused && photos.isEmpty && previous?.followed != true
+      && Self.starts(s) && Self.pursuit(s) && !Self.sensitive(s)
+      && !Self.contains(s, ["no photo", "no camera", "don't", "do not", "never take", "don't record",
+                           "isn't following", "is not following", "मत", "mat lo", "नहीं कर"])
   }
   static func urgentRisk(_ s: String) -> Bool {
     if contains(s, ["not in danger", "not in immediate danger", "no immediate danger"]) {
@@ -192,7 +199,7 @@ struct Incident: Codable, Identifiable {
     }
     if first {
       if urgent { step = .location }
-    } else if !redacted {
+    } else if !redacted || (urgent && step == .location) {
       advance()
     }
     if followed && step == .threat { advance() }
@@ -253,6 +260,7 @@ struct SafetyBook: Codable {
   var incidents = [Incident]()
   var trail = [Checkpoint]()
   var autoMaps = false
+  var autoPhoto: Bool? = nil
   var speak = false
   mutating func reconnect(_ online: Bool) {
     guard online else { return }
@@ -349,9 +357,9 @@ struct MessagesSheet: UIViewControllerRepresentable {
       let prompt =
         (first && safetySaved
           ? tr("Saved on this phone. ", "फ़ोन पर सेव किया। ", "Phone par save hua. ") : "")
-        + (first || incident.urgent ? incident.guidance(db.language) + " " : "")
-        + (incident.distressed && !incident.urgent ? incident.grounding(db.language) + " " : "")
-        + incident.step.ask(db.language)
+        + (first || incident.urgent ? incident.guidance(replyLanguage) + " " : "")
+        + (incident.distressed && !incident.urgent ? incident.grounding(replyLanguage) + " " : "")
+        + incident.step.ask(replyLanguage)
       voice.say(prompt, locale)
     }
     if first && book.autoMaps { mark(incident.id, downloadMap: true) }
@@ -404,7 +412,7 @@ struct SafetyRoom: View {
           Button {
             a.safetySpeech.toggle()
             if a.safetySpeech {
-              v.say(item.step.ask(a.db.language), a.locale)
+              v.say(item.step.ask(a.replyLanguage), a.locale)
             } else {
               v.speaker.stopSpeaking(at: .immediate)
             }
@@ -430,13 +438,13 @@ struct SafetyRoom: View {
         }.font(.studio(15))
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
-            Text(item.guidance(a.db.language)).font(.studio(16, false)).fixedSize(
+            Text(item.guidance(a.replyLanguage)).font(.studio(16, false)).fixedSize(
               horizontal: false, vertical: true)
             if item.distressed && !item.urgent {
-              Text(item.grounding(a.db.language)).foregroundStyle(Color.lime).font(
+              Text(item.grounding(a.replyLanguage)).foregroundStyle(Color.lime).font(
                 .studio(15, false))
             }
-            Text(item.step.ask(a.db.language)).font(.studio(22)).fixedSize(
+            Text(item.step.ask(a.replyLanguage)).font(.studio(22)).fixedSize(
               horizontal: false, vertical: true)
             if item.step == .danger {
               HStack {
@@ -477,7 +485,7 @@ struct SafetyRoom: View {
               Spacer()
               Button {
                 v.stop()
-                Task { await album.open(.safety) }
+                Task { await album.open(.safety, incident: item.id) }
               } label: {
                 Label("Photo", systemImage: "camera")
               }
@@ -485,9 +493,16 @@ struct SafetyRoom: View {
             Text("Only take a photo if it’s safe. No automatic upload.").font(.caption)
               .foregroundStyle(Color.muted)
             DisclosureGroup(
-              "Local record · \(item.entries.count) notes · \(item.photos.count) photos",
+              "Incident record · \(item.entries.count) notes · \(item.photos.count) photos",
               isExpanded: $notes
             ) {
+              ForEach(album.records.filter { item.photos.contains($0.id) }) { photo in
+                Button {
+                  album.selection = photo
+                } label: {
+                  Label("View photo · " + photo.date.formatted(), systemImage: "photo")
+                }.padding(.vertical, 6)
+              }
               ForEach(item.entries) { e in
                 VStack(alignment: .leading) {
                   Text(e.question.title + " · " + e.date.formatted()).font(.caption)
@@ -516,7 +531,7 @@ struct SafetyRoom: View {
               if v.listening {
                 v.finish()
               } else {
-                await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
+                await v.start("auto", update: { a.draft = $0 }, fail: { a.error = $0 })
               }
             }
           } label: {
@@ -597,8 +612,13 @@ struct SOSReview: View {
   @State private var draft: SOSDraft?
   @State private var recipient = ""
   @State private var notice = ""
+  @State private var selectedPhoto: UUID?
+  var photos: [PhotoRecord] {
+    a.album.records.filter { item.photos.contains($0.id) && $0.kind == .safety }
+  }
   var photo: PhotoRecord? {
-    a.album.records.first { item.photos.contains($0.id) && $0.kind == .safety }
+    if let selectedPhoto { return photos.first { $0.id == selectedPhoto } }
+    return photos.first
   }
   var body: some View {
     NavigationStack {
@@ -612,6 +632,14 @@ struct SOSReview: View {
           Text(item.message(location: includePoint)).card()
           if item.points.last != nil {
             Toggle("Include last saved coordinates", isOn: $includePoint)
+          }
+          if photos.count > 1 {
+            Picker("Incident photo", selection: $selectedPhoto) {
+              Text("Latest").tag(nil as UUID?)
+              ForEach(photos.dropFirst()) { picture in
+                Text(picture.date.formatted()).tag(Optional(picture.id))
+              }
+            }.onChange(of: selectedPhoto) { includePhoto = false }
           }
           if let photo, let image = UIImage(contentsOfFile: a.album.file(photo, "jpg").path) {
             Toggle("Attach this photo", isOn: $includePhoto)
@@ -675,3 +703,60 @@ struct SOSReview: View {
     }
   }
 }
+
+#if DEBUG
+extension Assistant {
+  func cameraChecks() async {
+    guard isRehearsal else { return }
+    feed.suite = "Camera rehearsal"
+    func check(_ name: String, _ pass: Bool) {
+      feed.emit("Check", name, "Synthetic image · no hardware or dispatch", online: false,
+                status: pass ? "passed" : "failed")
+    }
+    let input = "I feel unsafe, the person in front of me has been following me"
+    db.language = "English"
+    book.autoPhoto = true
+    simulate = true
+    draft = input
+    await submit(quiet: true)
+    guard let item = book.current else { check("Safety entry", false); return }
+    check("Pursuit capture", item.shouldCapture(input, previous: nil))
+    check("No repeat", !item.shouldCapture(input, previous: item))
+    check("Respect refusal", !item.shouldCapture(input + ", don't take a photo", previous: nil))
+    var urgent = item
+    urgent.urgent = true
+    urgent.step = .location
+    urgent.hear("Pincode 560001")
+    check("Redacted location advances", urgent.step != .location && !urgent.entries.contains { $0.text.contains("560001") })
+    let jpg = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).jpegData(withCompressionQuality: 0.8) { ctx in
+      UIColor.systemTeal.setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
+    }
+    album.incidentID = item.id
+    storePhoto(jpg, kind: .safety)
+    do {
+      let restored = try JSONDecoder().decode(SafetyBook.self, from: Data(contentsOf: safetyURL))
+      let saved = Album(folder: album.folder)
+      let record = try saved.records.first.map { try Data(contentsOf: saved.file($0, "jpg")) }
+      check("Restored incident photo", restored.current?.photos.first == saved.records.first?.id && record == jpg)
+      let packet = SOSReview(a: self, item: book.current!)
+      check("SOS attachment selection", packet.photo?.id == saved.records.first?.id && item.message(location: false).contains("followed"))
+      let note = "Remember that I parked here near gate B"
+      album.incidentID = nil
+      album.caption = note
+      storePhoto(jpg, kind: .parking)
+      let reloaded = Album(folder: album.folder)
+      check("Parking caption", Capture.match(note)?.0 == .parking && reloaded.records.first(where: { $0.kind == .parking })?.caption == note)
+      check("No parking photo in SOS", packet.photo?.kind == .safety)
+      for photo in reloaded.records { reloaded.remove(photo) }
+    } catch { check("Photo storage", false) }
+    for (text, lang) in [("मुझे डर लग रहा है", "Hindi"), ("Mujhe unsafe lag raha hai", "Hinglish"), ("Someone is following me", "English")] {
+      draft = text
+      voice.voiceDraft = text
+      await submit(quiet: true)
+      check("Switch to " + lang, replyLanguage == lang && db.language == "English" && book.current?.id == item.id)
+    }
+    feed.emit("Run", "Complete", "Isolated rehearsal", online: false)
+  }
+}
+#endif
