@@ -16,16 +16,20 @@ actor OfflineSpeech {
     guard let spotter else { return -1 }
     let first = samples.withUnsafeBufferPointer { sk_keyword_end(spotter,$0.baseAddress,Int32($0.count)) }
     guard first < 0, samples.count >= 6400, samples.count <= 44000 else { return first }
-    // A single speed-perturbed retry for short utterances. Return timestamps
-    // on the original audio clock. Whisper always gets unmodified speech.
-    let length = samples.count * 9 / 10
-    var faster = [Float](repeating:0,count:length)
-    for i in 0..<length {
-      let j = i * 10 / 9
-      let fraction = Float(i * 10 % 9) / 9
-      faster[i] = samples[j] + fraction * (samples[j+1] - samples[j])
+    // Try nearby speaking rates on short invocations. Only the keyword
+    // score uses resampling. Command audio stays on the original time base.
+    for rate in [9,11] {
+      let length = samples.count * rate / 10
+      var adjusted = [Float](repeating:0,count:length)
+      for i in 0..<length {
+        let j = i * 10 / rate
+        let fraction = Float(i * 10 % rate) / Float(rate)
+        adjusted[i] = samples[j] + fraction * (samples[min(j+1,samples.count-1)] - samples[j])
+      }
+      let end = adjusted.withUnsafeBufferPointer { sk_keyword_end(spotter,$0.baseAddress,Int32($0.count)) }
+      if end >= 0 { return end * 10 / Float(rate) }
     }
-    return faster.withUnsafeBufferPointer { sk_keyword_end(spotter,$0.baseAddress,Int32($0.count)) / 0.9 }
+    return -1
   }
   func warm() {
     loadKeywords()
@@ -87,6 +91,16 @@ actor OfflineSpeech {
       }
       return "Hey Sidekick"
     }
+    // For short conversation controls masked by chatter, require the
+    // unpadded decode to say pause explicitly. Never infer a stop from "cross".
+    let tokens = SpeechQuality.words(first)
+    if tokens.count == 2, let last = tokens.last, ["conversation","conversations"].contains(last),
+       !VoiceCommand.end(first), samples.count > 16000, samples.count < 64000,
+       samples.prefix(3200).allSatisfy({ $0 == 0 }), samples.suffix(9600).allSatisfy({ $0 == 0 }),
+       let short = transcribe(Array(samples.dropFirst(3200).dropLast(9600))),
+       ["pause conversation","pause conversations"].contains(SpeechQuality.words(short).joined(separator:" ")) {
+      return "Pause conversation"
+    }
     // A short place query can be ambiguous. A second decoding can only recover
     // a read-only lookup, never introduce a new photo or a dispatch.
     let question = Incident.normalized(first)
@@ -117,10 +131,13 @@ final class AudioWindow: @unchecked Sendable {
   private let lock = NSLock()
   private var samples = [Float]()
   private var gate = TurnGate()
+  private var room = ForegroundGate()
   private var power = 0.0
   private var offset = 0.0
   private var finished = false
   private var onset = 0
+  private var elapsedFrames = 0
+  private(set) var onsetMS = -1
   private var detector: UnsafeMutableRawPointer?
   let interrupting: Bool
   var neural: Bool { detector != nil }
@@ -144,12 +161,14 @@ final class AudioWindow: @unchecked Sendable {
       samples.append(v)
       power += Double(v * v)
       if samples.count.isMultiple(of:neural ? 512 : 320) {
+        elapsedFrames += 1
         let active = gate.started
         let end:Bool
         if let detector {
           let probability = samples.withUnsafeBufferPointer { sk_vad_frame(detector,$0.baseAddress! + $0.count - 512) }
           if probability < 0 { finished = true; return true }
-          end = gate.speech(probability,interrupting:interrupting)
+          let foreground = room.allows(power:power/512,active:active)
+          end = gate.speech(probability,interrupting:interrupting,foreground:foreground)
         } else { end = gate.accept(sqrt(power/320)) }
         if !gate.started && samples.count >= 32000 {
           samples.removeFirst(neural ? 23552 : 24000)
@@ -157,6 +176,7 @@ final class AudioWindow: @unchecked Sendable {
         power = 0
         if !active && gate.started {
           onset = max(0,samples.count-(neural ? 8192 : 6400))
+          onsetMS = elapsedFrames * (neural ? 32 : 20)
           speechBegan?()
         }
         if end { return true }
@@ -165,14 +185,26 @@ final class AudioWindow: @unchecked Sendable {
     offset -= Double(buffer.frameLength)
     return false
   }
-  func finish() -> [Float] {
+  func finish(waiting:Bool = false) -> [Float] {
     lock.lock()
     defer { lock.unlock() }
     guard !finished else { return [] }
     finished = true
     // Never act on a truncated command or on an empty microphone timeout.
     guard gate.started, !gate.timedOut else { return [] }
-    return Array(samples.dropFirst(onset))
+    var result = Array(samples.dropFirst(onset))
+    guard room.noisy, gate.ended, result.count > 12800 else { return result }
+    // Only attenuate the pre-roll and trailing room audio. Keep all voiced
+    // samples on the original time base for the local command decoder.
+    if waiting {
+      let length = result.count - 7200
+      var filtered = [Float](repeating:0,count:length)
+      let ok = sk_reduce_babble(result,Int32(length),samples,8192,&filtered)
+      if ok != 0 { return filtered + [Float](repeating:0,count:7200) }
+    }
+    result.replaceSubrange(0..<3200,with:repeatElement(Float.zero,count:3200))
+    result.replaceSubrange((result.count-9600)...,with:repeatElement(Float.zero,count:9600))
+    return result
   }
 }
 #if DEBUG

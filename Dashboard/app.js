@@ -332,6 +332,16 @@ function performancePanel(source){
   const misses=checks(wake).filter(t=>t.status==='failed').map(t=>esc(t.action));
   report='<h2>Hey Sidekick</h2><p>Offline Zipformer · '+hits+' of '+positive.length+' wake phrases recognized · '+falseWakes+' false wakes in '+controls.length+' controls</p><p class="sub">Synthetic speech through Silero and Zipformer · '+esc(date(wake))+' · microphone excluded'+(misses.length?' · Failed checks: '+misses.join(', '):'')+'</p>';
  }
+ const crowdRows=[];
+ for(const [room,snr,voices] of [['busy',12,8],['loud',6,6],['close',3,4]]){
+  const group=runs.filter(r=>name(r)==='Crowd '+room && complete(r));
+  if(!group.length)continue;
+  const last=group[0], first=group[group.length-1];
+  const score=r=>passes(r)+' / '+checks(r).length;
+  const failed=checks(last).filter(t=>t.status==='failed').map(t=>esc(t.action));
+  crowdRows.push('<tr><td>'+voices+' voices · +'+snr+' dB</td><td>'+score(first)+'</td><td>'+score(last)+'</td><td>'+esc(date(last))+'</td><td>'+(failed.join(', ')||'None')+'</td></tr>');
+ }
+ if(crowdRows.length)report+='<h2>Crowded room</h2><p class="sub">Caller level above overlapping speech. Synthetic audio, muted playback, test photo and unsent SOS.</p>'+table(['Background','First run','Latest','Time','Failed checks'],crowdRows);
  $('timeline').innerHTML=report+'<h2>Latest measurements</h2>'+table(['Stage','Run','N','Median','p95','Δ median'],history)+'<p class="sub">Changes compare adjacent runs of the same stage with equal sample counts. Negative means faster. Samples can include failed trials.</p>';
  const windows=measure('Hands-free voice',t=>t.action==='Endpoint');
  $('pane').innerHTML='<h2>Timing history</h2><p class="sub">Quiet window · '+latency(windows[0]?.ms[0])+' configured. The pause and acoustic playback delay are excluded from reply-ready measurements. Missing measurements are shown as —.</p>'+

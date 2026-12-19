@@ -6,6 +6,11 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Crowded room
+
+- Foreground energy gate plus Silero, keyword noise filtering, speaking-rate retry and pause recognition. iPhone Air 14/63 to 63/63 on the same synthetic mixes. No live mic, real photos or sends. See Performance and docs/crowd-regression.json.
+- Run `python3 Dashboard/crowd.py DEVICE_ID` with numpy, then launch Debug with `--crowd-check`.
+
 ### Codex · Dedicated offline wake detector
 
 - Run `bash setup.sh` before building. Zipformer 3.3M via static sherpa-onnx replaces Whisper standby matching. Silero still controls endpoints. Whisper transcribes commands. Preserve the two-stage action guard.

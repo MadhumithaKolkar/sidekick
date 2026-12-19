@@ -624,6 +624,13 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--crowd-check") {
+            let idle = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+            defer { UIApplication.shared.isIdleTimerDisabled = idle }
+            for room in ["busy","loud","close"] { await Assistant(test:true).runCrowd(room) }
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--offline-regression") {
             let idle = UIApplication.shared.isIdleTimerDisabled
             UIApplication.shared.isIdleTimerDisabled = true

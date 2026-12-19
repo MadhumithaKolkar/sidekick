@@ -112,7 +112,7 @@ import Vision
     method = "Listening · pause to send"
     finishCapture = { [weak self] in
       guard let self, self.token == id, self.listening else { return }
-      let data = audio.finish()
+      let data = audio.finish(waiting:waiting)
       self.stop()
       let current = self.token
       self.decoding = true

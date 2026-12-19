@@ -10,7 +10,9 @@ enum VoiceCommand {
     return String(text[range.upperBound...])
   }
   static func end(_ s:String) -> Bool {
-    ["pause","pause conversation","pause the conversation","pause sidekick","stop listening","end conversation","end live voice","stop sidekick","goodbye sidekick","बात बंद करो","sunna band karo"].contains(Incident.normalized(s))
+    let words = SpeechQuality.words(s).joined(separator:" ")
+    if ["pause conversation","pause conversations"].contains(words) { return true }
+    return ["pause","pause conversation","pause conversations","pause the conversation","pause sidekick","stop listening","end conversation","end live voice","stop sidekick","goodbye sidekick","बात बंद करो","sunna band karo"].contains(Incident.normalized(s))
   }
 }
 
@@ -252,7 +254,7 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
           buf.frameLength = 320
           buf.floatChannelData![0].update(repeating:0,count:320)
           for _ in 0..<64 where !ended { ended = window.append(buf) }
-          let samples = window.finish()
+          let samples = window.finish(waiting:true)
           let start = Date()
           let detected = await OfflineSpeech.shared.keywordEnd(samples) >= 0
           feed.emit("Check",(expected ? "Wake " : "Reject ")+String(i),
@@ -397,6 +399,99 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
     await streamChecks(check)
     check("No cloud turns",db.logs.allSatisfy { !$0.isCloud })
     feed.emit("Run","Complete","Microphone, playback, capture, notifications and dispatch excluded",online:false)
+  }
+}
+#endif
+
+#if DEBUG
+@MainActor extension Assistant {
+  func runCrowd(_ room:String) async {
+    guard isRehearsal else { return }
+    feed.suite = "Crowd " + room
+    feed.emit("Run","Start","Synthetic chatter · muted · no microphone or dispatch",online:false)
+    live = true
+    simulate = true
+    wakeArmed = true
+    book.autoPhoto = true
+    book.autoMaps = false
+    let prior = Set(album.records.map(\.id))
+    defer {
+      voice.hush()
+      voice.stop()
+      for item in album.records where !prior.contains(item.id) { album.remove(item) }
+    }
+    func check(_ label:String,_ pass:Bool,_ reason:String) {
+      feed.emit("Check",label,reason,online:false,status:pass ? "passed":"failed")
+    }
+    var incident:UUID?
+    for name in ["babble","wake","report","panic","place","scene","pause","again"] {
+      do {
+        let url = URL.documentsDirectory.appending(path:"Crowd/"+room+"-"+name+".wav")
+        let f = try AVAudioFile(forReading:url)
+        guard let b = AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:512) else { throw CocoaError(.fileReadUnknown) }
+        let interrupt = ["babble","panic","scene"].contains(name)
+        let audio = AudioWindow(neural:true,interrupting:interrupt)
+        var events = 0
+        voice.interrupted = { events += 1 }
+        if interrupt && !voice.silentClip(audio) { throw CocoaError(.fileReadUnknown) }
+        var ended = false
+        while f.framePosition < f.length && !ended {
+          try f.read(into:b,frameCount:512)
+          ended = audio.append(b)
+          if interrupt && events == 0 && f.framePosition <= 32000 { try await Task.sleep(for:.milliseconds(32)) }
+        }
+        try await Task.sleep(for:.milliseconds(30))
+        let samples = audio.finish(waiting:wakeArmed)
+        let note = "Onset "+String(audio.onsetMS)+" ms · end "+String(f.framePosition/16)+" ms"
+        if interrupt {
+          check(name+" interruption",name == "babble" ? events == 0 : events == 1 && audio.onsetMS >= 650 && !voice.speaking,note)
+          voice.listening = false
+          voice.hush()
+          voice.stop()
+        }
+        if name == "babble" {
+          check("Chatter ignored",samples.isEmpty && !ended && wakeArmed && !safetyActive,note)
+          continue
+        }
+        check(name+" endpoint",ended && !samples.isEmpty,note)
+        let waiting = wakeArmed
+        let start = Date()
+        let text = ended ? await OfflineSpeech.shared.decode(samples,locale:"auto",waiting:waiting) ?? "" : ""
+        feed.emit("Speech",name,text.isEmpty ? "No recognition" : "Local synthetic turn",online:false,ms:Int(Date().timeIntervalSince(start)*1000))
+        if !text.isEmpty { await acceptSpeech(text,quiet:true) }
+        let item = book.current
+        switch name {
+        case "wake","again":
+          check(name+" accepted",VoiceCommand.wake(text) == "" && !wakeArmed && !safetyActive,"Standalone keyword")
+        case "report":
+          check("Safety guidance",safetyActive && item?.followed == true && safetyPrompt == Voice.phrase("follow",replyLanguage),"Pursuit and immediate danger check")
+          if let item, safetyActive, item.shouldCapture(text,previous:nil) {
+            incident = item.id
+            album.incidentID = item.id
+            let data = UIGraphicsImageRenderer(size:CGSize(width:32,height:32)).jpegData(withCompressionQuality:0.7){ c in
+              UIColor.systemBlue.setFill(); c.fill(CGRect(x:0,y:0,width:32,height:32))
+            }
+            storePhoto(data,kind:.safety)
+          }
+          check("Synthetic camera",incident != nil && book.current?.photos.count == 1,"Fixture stored on test incident")
+        case "panic":
+          check("Panic and landmark prompt",item?.distressed == true && item?.urgent == false && safetyPrompt == Voice.phrase("panicLocation",replyLanguage),"Grounding after interruption")
+        case "place":
+          let place = item?.landmark?.lowercased() ?? ""
+          check("Landmark",place.contains("metro") && place.contains("gate") && (place.contains("two") || place.contains("2")) && item?.id == incident,"Metro gate two · same incident")
+        case "scene":
+          check("Guard recognized",item?.seesGuard == true && safetyPrompt == Voice.phrase("guard",replyLanguage),"Safe next step")
+          if let item {
+            let packet = SOSReview(a:self,item:item)
+            check("SOS ready",item.id == incident && item.pending && item.requested && !item.handedOff && packet.photo?.id == item.photos.first && packet.photo != nil,"Local review with one attachment · unsent")
+          } else { check("SOS ready",false,"No active incident") }
+        default:
+          check("Pause and rearm",!text.isEmpty && !safetyActive && wakeArmed && item?.paused == true,"No further action")
+        }
+      } catch { check(name+" input",false,"Fixture or muted player unavailable") }
+    }
+    check("No cloud or dispatch",db.logs.allSatisfy { !$0.isCloud } && book.current?.handedOff != true,"Local only")
+    feed.emit("Run","Complete","Synthetic incident only",online:false)
   }
 }
 #endif

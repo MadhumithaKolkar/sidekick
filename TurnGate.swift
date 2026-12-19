@@ -6,14 +6,14 @@ struct TurnGate {
   private var voicedFrames = 0
   static let speechQuietMS = 768
   // Silero produces one probability for each 32 ms of 16 kHz input.
-  mutating func speech(_ probability: Float, interrupting: Bool) -> Bool {
+  mutating func speech(_ probability: Float, interrupting: Bool, foreground:Bool = true) -> Bool {
     guard !ended else { return false }
     if !started {
       run = probability >= (interrupting ? 0.75 : 0.5) ? run + 1 : 0
-      started = run >= (interrupting ? 6 : 3)
+      started = foreground && run >= (interrupting ? 6 : 3)
     } else {
       voicedFrames += 1
-      quiet = probability < 0.32 ? quiet + 1 : 0
+      quiet = !foreground || probability < 0.32 ? quiet + 1 : 0
       timedOut = voicedFrames >= 782
       ended = quiet >= Self.speechQuietMS / 32 || timedOut
     }
@@ -50,5 +50,34 @@ struct TurnGate {
     timedOut = voicedFrames >= 1250
     ended = (started && quiet >= Self.quietMS/20) || timedOut
     return ended
+  }
+}
+
+/// Silero detects speech, including bystanders. In sustained noise require
+/// both speech and an increase over the background. Freeze the noise estimate
+/// during a turn so the caller cannot become the new room level.
+struct ForegroundGate {
+  private var recent = [Double]()
+  private var floor = 0.0
+  private var measured = false
+  private(set) var noisy = false
+  mutating func allows(power:Double, active:Bool) -> Bool {
+    recent.append(power)
+    if recent.count > 16 { recent.removeFirst() }
+    if !measured {
+      if recent.min()! < 0.0015 * 0.0015 {
+        measured = true
+      } else if recent.count == 16 {
+        floor = recent.reduce(0,+)/16
+        noisy = recent.min()! > floor*0.02
+        measured = true
+      } else { return false }
+    }
+    guard noisy else { return true }
+    let energy = recent.suffix(6).reduce(0,+)/6
+    if active { return energy >= floor*1.95 }
+    if energy > floor*2.3 { return true }
+    floor += 0.018 * (energy-floor)
+    return false
   }
 }

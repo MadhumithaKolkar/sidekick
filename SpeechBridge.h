@@ -9,3 +9,4 @@ float sk_vad_frame(void *ctx, const float *samples);
 void sk_vad_free(void *ctx);
 const void *sk_keyword_init(const char *folder);
 float sk_keyword_end(const void *model, const float *samples, int count);
+int sk_reduce_babble(const float *audio, int count, const float *ambient, int length, float *out);

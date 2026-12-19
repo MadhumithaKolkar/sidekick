@@ -118,3 +118,43 @@ float sk_keyword_end(const void *model,const float *samples,int count) {
     SherpaOnnxDestroyOnlineStream(s);
     return end;
 }
+
+#include <Accelerate/Accelerate.h>
+// Overlap-add spectral subtraction for the keyword detector only. Estimate
+// the room spectrum from pre-speech audio, never from an external recording.
+int sk_reduce_babble(const float *audio,int count,const float *ambient,int length,float *out) {
+    enum { N=512, hop=256 };
+    if(length<N || count<N) return 0;
+    vDSP_DFT_Setup forward=vDSP_DFT_zop_CreateSetup(NULL,N,vDSP_DFT_FORWARD);
+    vDSP_DFT_Setup inverse=vDSP_DFT_zop_CreateSetup(NULL,N,vDSP_DFT_INVERSE);
+    if(!forward || !inverse) {
+        if(forward) vDSP_DFT_DestroySetup(forward);
+        if(inverse) vDSP_DFT_DestroySetup(inverse);
+        return 0;
+    }
+    float w[N],x[N],zero[N]={0},real[N],imag[N],noise[N]={0},unused[N];
+    for(int j=0;j<N;j++) w[j]=sinf(M_PI*j/(N-1));
+    int frames=0;
+    for(int offset=0;offset+N<=length;offset+=hop){
+        for(int j=0;j<N;j++) x[j]=ambient[offset+j]*w[j];
+        vDSP_DFT_Execute(forward,x,zero,real,imag);
+        for(int j=0;j<N;j++) noise[j]+=real[j]*real[j]+imag[j]*imag[j];
+        frames++;
+    }
+    memset(out,0,sizeof(float)*count);
+    for(int offset=0;offset+N<=count;offset+=hop){
+        for(int j=0;j<N;j++) x[j]=audio[offset+j]*w[j];
+        vDSP_DFT_Execute(forward,x,zero,real,imag);
+        for(int j=0;j<N;j++){
+            float power=real[j]*real[j]+imag[j]*imag[j];
+            float gain=fmaxf(.04f,1-3*noise[j]/(frames*(power+1e-9f)));
+            real[j]*=gain;
+            imag[j]*=gain;
+        }
+        vDSP_DFT_Execute(inverse,real,imag,x,unused);
+        for(int j=0;j<N;j++) out[offset+j]+=w[j]*x[j]/N;
+    }
+    vDSP_DFT_DestroySetup(forward);
+    vDSP_DFT_DestroySetup(inverse);
+    return 1;
+}
