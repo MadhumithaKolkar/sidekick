@@ -65,6 +65,8 @@ import Vision
     } catch { stop() }
   }
   var finishCapture: (() -> Void)?
+  var continuous = false
+  var waitingForWake = false
   var voiceDraft: String?
   var onRecognition: ((String, Int) -> Void)?
   func finish() { if let finishCapture { finishCapture() } else { stop() } }
@@ -72,7 +74,7 @@ import Vision
     _ locale: String, update: @escaping (String) -> Void, fail: @escaping (String) -> Void
   ) throws {
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
     try session.setActive(true)
     let node = engine.inputNode
     let format = node.outputFormat(forBus: 0)
@@ -80,9 +82,10 @@ import Vision
       throw CocoaError(.featureUnsupported)
     }
     let audio = AudioWindow()
+    let waiting = waitingForWake
     bindSpeechStart(audio)
     let id = token
-    method = "Whisper · on device"
+    method = "Listening · pause to send"
     finishCapture = { [weak self] in
       guard let self, self.token == id, self.listening else { return }
       let data = audio.finish()
@@ -91,10 +94,10 @@ import Vision
       self.decoding = true
       Task {
         let start = Date()
-        let result = await OfflineSpeech.shared.decode(data, locale: locale)
+        let result = await OfflineSpeech.shared.decode(data,locale:locale,waiting:waiting,background:UIApplication.shared.applicationState == .background)
         guard self.token == current else { return }
         self.decoding = false
-        self.onRecognition?("Whisper", Int(Date().timeIntervalSince(start) * 1000))
+        if result != nil && !waiting { self.onRecognition?("Whisper", Int(Date().timeIntervalSince(start) * 1000)) }
         guard let result else {
           fail("No clear speech detected. Try again or type.")
           return
@@ -150,7 +153,7 @@ import Vision
     request?.endAudio()
     task?.cancel()
     listening = false
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    if !continuous && !speaking { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
   }
   func start(_ locale: String, update: @escaping (String) -> Void, fail: @escaping (String) -> Void)
     async
@@ -178,7 +181,7 @@ import Vision
       method = "Apple speech · on device"
       do {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
         try session.setActive(true)
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
@@ -220,11 +223,17 @@ import Vision
   }
   func say(_ text: String, _ locale: String) {
     hush()
+    if !listening {
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playAndRecord,mode:.default,options:[.allowBluetoothHFP,.allowBluetoothA2DP,.defaultToSpeaker])
+      try? session.setActive(true)
+    }
     if let url = Self.audioURL(text), let player = try? AVAudioPlayer(contentsOf:url), player.play() {
       clip = player
       return
     }
     let line = AVSpeechUtterance(string: text)
+    line.volume = 1
     line.rate = 0.53
     line.pitchMultiplier = 1.02
     line.voice = Self.bestVoice(locale)

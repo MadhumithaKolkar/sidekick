@@ -4,25 +4,33 @@ import Foundation
 actor OfflineSpeech {
   static let shared = OfflineSpeech()
   private var ctx: UnsafeMutableRawPointer?
-  func decode(_ samples: [Float], locale: String) -> String? {
-    guard samples.count >= 6400 else { return nil }
+  private var cpu: UnsafeMutableRawPointer?
+  func warm() {
     if ctx == nil {
       guard let path = Bundle.main.path(forResource: "ggml-small-q5_1", ofType: "bin") else {
-        return nil
+        return
       }
       ctx = path.withCString { sk_speech_init($0) }
     }
-    guard let ctx else { return nil }
+  }
+  func decode(_ samples: [Float], locale: String, waiting:Bool = false, background:Bool = false) -> String? {
+    guard samples.count >= 6400 else { return nil }
+    if background {
+      if cpu == nil, let path = Bundle.main.path(forResource:"ggml-small-q5_1",ofType:"bin") {
+        cpu = path.withCString { sk_speech_cpu($0) }
+      }
+    } else { warm() }
+    guard let ctx = background ? cpu : self.ctx else { return nil }
     let detected = locale == "auto" ? samples.withUnsafeBufferPointer {
       sk_speech_language(ctx, $0.baseAddress, Int32($0.count))
     } : (locale.hasPrefix("hi") ? 1 : 0)
     guard detected >= 0 else { return nil }
     let language = detected == 1 ? "hi" : "en"
-    func transcribe(_ input: [Float], retry: Bool = false, places: Bool = false) -> String? {
+    func transcribe(_ input: [Float], retry: Bool = false, places: Bool = false, wake:Bool = false) -> String? {
       var out = [CChar](repeating: 0, count: 4096)
       let status = language.withCString { lang in
         input.withUnsafeBufferPointer {
-          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, places ? 2 : retry ? 1 : 0)
+          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, wake ? 3 : places ? 2 : retry ? 1 : 0)
         }
       }
       guard status == 0 else { return nil }
@@ -34,6 +42,21 @@ actor OfflineSpeech {
       return words.count >= 10 && Set(words).count * 3 < words.count
     }
     guard let first = transcribe(samples) else { return nil }
+    if waiting {
+      if VoiceCommand.wake(first) != nil { return first }
+      // An incomplete wake word needs corroboration. Only a read-only clock
+      // query may follow a weak match. Never recover a write from a retry.
+      let near = #"(?i)^(?:h[ae]y[ ,.-]*side|hey[ ,.-]*site)[ ,.!?-]+"#
+      guard let prefix = first.range(of:near,options:.regularExpression),
+        let second = transcribe(samples,wake:true),
+        let again = second.range(of:near,options:.regularExpression) else { return nil }
+      let tail = String(first[prefix.upperBound...])
+      guard Incident.normalized(tail) == Incident.normalized(String(second[again.upperBound...])),
+        Router.intent(tail,last:.Delhi) == .time, !Incident.sensitive(Incident.normalized(tail)),
+        !Incident.starts(tail), Capture.match(tail) == nil, LocalReminder.parse(tail) == nil
+      else { return nil }
+      return "Hey Sidekick, " + tail
+    }
     // A short place query can be ambiguous. A second decoding can only recover
     // a read-only lookup, never introduce a new photo or a dispatch.
     let question = Incident.normalized(first)
@@ -63,37 +86,45 @@ actor OfflineSpeech {
 final class AudioWindow: @unchecked Sendable {
   private let lock = NSLock()
   private var samples = [Float]()
-  private var lastSound = 0
-  private var didEnd = false
-  private var speechFrames = 0
-  private var detected = false
+  private var gate = TurnGate()
+  private var power = 0.0
+  private var offset = 0.0
+  private var finished = false
+  private var onset = 0
   var speechBegan: (@Sendable () -> Void)?
   func append(_ buffer: AVAudioPCMBuffer) -> Bool {
-    guard let raw = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return false }
+    guard let raw = buffer.floatChannelData?[0], buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return false }
     lock.lock()
     defer { lock.unlock() }
-    if didEnd { return false }
+    guard !finished, !gate.ended else { return false }
     let step = buffer.format.sampleRate / 16000
-    var x = 0.0
-    var power = 0.0
-    while x < Double(buffer.frameLength) {
-      let v = raw[Int(x)]
+    while offset < Double(buffer.frameLength) {
+      let v = raw[Int(offset) * buffer.stride]
+      offset += step
       samples.append(v)
       power += Double(v * v)
-      x += step
+      if samples.count.isMultiple(of:320) {
+        let active = gate.started
+        let end = gate.accept(sqrt(power/320))
+        power = 0
+        if !active && gate.started {
+          onset = max(0,samples.count-6400)
+          speechBegan?()
+        }
+        if end { return true }
+      }
     }
-    let level = power / max(1, x / step)
-    if level > 0.0001 { lastSound = samples.count }
-    speechFrames = level > 0.00018 ? speechFrames + Int(x / step) : 0
-    if !detected && speechFrames > 1600 { detected = true; speechBegan?() }
-    didEnd = samples.count >= 25 * 16000 || (lastSound > 4800 && samples.count - lastSound > 10560)
-    return didEnd
+    offset -= Double(buffer.frameLength)
+    return false
   }
   func finish() -> [Float] {
     lock.lock()
     defer { lock.unlock() }
-    didEnd = true
-    return lastSound > 0 ? samples : []
+    guard !finished else { return [] }
+    finished = true
+    // Never act on a truncated command or on an empty microphone timeout.
+    guard gate.started, !gate.timedOut else { return [] }
+    return Array(samples.dropFirst(onset))
   }
 }
 #if DEBUG

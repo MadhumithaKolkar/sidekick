@@ -46,13 +46,11 @@ struct Talk: View {
   }
   func speak() {
     typing = false
-    Task {
-      if v.listening {
-        v.finish()
-      } else {
-        await v.start("auto", update: { a.draft = $0 }, fail: { a.error = $0 })
-      }
-    }
+    if a.live && a.wakeArmed {
+      a.wakeArmed = false; v.stop()
+    } else if a.live {
+      v.stop(); v.hush(); a.wakeArmed = true
+    } else { a.autoWake = true; a.startLive() }
   }
   @FocusState var typing: Bool
   var body: some View {
@@ -82,10 +80,26 @@ struct Talk: View {
           ).background(Color.panel, in: Circle())
         }.accessibilityLabel(a.db.speak ? "Mute replies" : "Speak replies")
       }.buttonStyle(Tactile()).padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
+      if a.live {
+        LiveBar(a:a,v:v).padding(.horizontal,20)
+        if a.wakeArmed {
+          Text("Local wake listening · continues while locked" + (a.book.autoPhoto == true ? " · Safety camera on" : " · Safety camera off")).font(.caption).foregroundStyle(Color.muted)
+        }
+      } else {
+        HStack {
+          Button { speak() } label: {
+            Label("Start live",systemImage:"waveform").frame(maxWidth:.infinity,minHeight:44).foregroundStyle(ink).background(ice,in:Capsule())
+          }
+
+        }.font(.studio(14)).padding(.horizontal,20)
+        Text("Wake listening paused. " + (a.db.speak ? "Voice on. " : "Muted. ") + (a.book.autoPhoto == false ? "Safety camera off." : "Direct danger reports can trigger one local photo."))
+          .font(.caption).foregroundStyle(Color.muted).padding(.horizontal,20)
+      }
       HStack {
         Button {
           typing = false
-          a.safetyTurn("I feel unsafe", begin: true)
+          if a.live { a.wakeArmed = false; Task { await a.acceptSpeech("I feel unsafe") } }
+          else { a.startLive(safety:true) }
         } label: {
           Label("I feel unsafe", systemImage: "shield.lefthalf.filled").frame(
             maxWidth: .infinity, minHeight: 42
@@ -131,7 +145,7 @@ struct Talk: View {
             proxy.scrollTo("end")
           }
       }
-      if v.listening || v.decoding {
+      if !a.live && (v.listening || v.decoding) {
         Text(v.decoding ? "Transcribing on this phone…" : v.method).font(.caption).foregroundStyle(
           Color.lime)
       }
@@ -174,13 +188,13 @@ struct Talk: View {
           Frames(live: v.listening).frame(height: 126).frame(maxWidth: .infinity)
           HStack {
             VStack(alignment: .leading, spacing: 3) {
-              Text(v.listening ? "Listening…" : "Talk to Sidekick").font(.studio(26)).tracking(-0.8)
+              Text(a.live ? (a.wakeArmed ? "Hey Sidekick…" : "Live conversation") : "Talk to Sidekick").font(.studio(26)).tracking(-0.8)
                 .minimumScaleFactor(0.72).lineLimit(1)
-              Text(v.listening ? "Tap to finish your draft" : "Tap to speak, even offline").font(
+              Text(a.wakeArmed ? "Say the wake phrase, then speak" : a.live ? "Pause to send · no taps needed" : "Talk hands-free, even offline").font(
                 .studio(14, false))
             }
             Spacer()
-            Image(systemName: v.listening ? "stop.fill" : "waveform").font(.title2.bold())
+            Image(systemName: a.live && !a.wakeArmed ? "stop.fill" : "waveform").font(.title2.bold())
               .foregroundStyle(Color.lime).frame(width: 53, height: 53).background(
                 ink, in: Circle()
               ).symbolEffect(.variableColor, isActive: v.listening)
@@ -284,9 +298,10 @@ struct Talk: View {
         }.accessibilityLabel("Camera actions")
         TextField(v.listening ? "Listening…" : "Ask Sidekick", text: $a.draft, axis: .vertical)
           .focused($typing).lineLimit(1...4).autocorrectionDisabled().tint(ice)
-        if !a.draft.isEmpty && !v.listening {
+        if !a.draft.isEmpty && (!v.listening || typing) {
           Button {
             typing = false
+            if a.live { v.stop(); a.wakeArmed = true }
             Task { await a.submit() }
           } label: {
             Image(systemName: "arrow.up").bold().foregroundStyle(ink).frame(width: 48, height: 48)
@@ -295,19 +310,13 @@ struct Talk: View {
         } else {
           Button {
             typing = false
-            Task {
-              if v.listening {
-                v.finish()
-              } else {
-                await v.start("auto", update: { a.draft = $0 }, fail: { a.error = $0 })
-              }
-            }
+            speak()
           } label: {
-            Image(systemName: v.listening ? "stop.fill" : "mic.fill").font(.title3).foregroundStyle(
+            Image(systemName: a.live && !a.wakeArmed ? "stop.fill" : "mic.fill").font(.title3).foregroundStyle(
               ink
             ).frame(width: 48, height: 48).background(
               v.listening ? Color.orange : ice, in: Circle())
-          }.accessibilityLabel(v.listening ? "Stop" : "Speak")
+          }.accessibilityLabel(a.live && !a.wakeArmed ? "End live" : "Speak")
         }
       }.buttonStyle(.plain).padding(7).background(
         .white.opacity(0.08), in: RoundedRectangle(cornerRadius: 32)

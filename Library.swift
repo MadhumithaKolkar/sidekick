@@ -45,6 +45,7 @@ struct Library: View {
   }
   var memory: some View {
     Group {
+      ReminderShelf(a:a)
       HStack {
         Image(systemName: "lock.shield.fill").font(.title)
         VStack(alignment: .leading) {
@@ -171,6 +172,10 @@ struct Library: View {
     Group {
       Text("Voice & language").eyebrow()
       VStack(spacing: 16) {
+        Toggle("Listen for Hey Sidekick",isOn:$a.autoWake).onChange(of:a.autoWake) {
+          if a.autoWake { a.armAutomatically() } else { a.stopLive() }
+        }
+        Text("Starts when Sidekick opens. Audio is processed locally, including during an active background audio session. Pause in Talk to stop the microphone.").font(.caption).foregroundStyle(Color.muted)
         Picker("Fallback language", selection: $a.db.language) {
           ForEach(["English", "Hindi", "Hinglish"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented)
@@ -192,7 +197,7 @@ struct Library: View {
               }
             }
           }))
-        Text("When you report being followed, Sidekick opens the rear camera and takes one photo after 2 seconds. The shutter may be audible. Photos stay here until you choose to share.")
+        Text("In Live, “I feel unsafe” or reporting pursuit starts one capture. Sidekick opens the rear camera and takes one photo after 2 seconds. The shutter may be audible. Photos stay here until you choose to share.")
           .font(.caption).foregroundStyle(Color.muted)
         Toggle("Safety voice on AirPods or wired headphones", isOn: Binding(
           get: { a.book.headphoneReplies != false },

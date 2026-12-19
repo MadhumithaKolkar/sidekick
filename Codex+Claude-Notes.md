@@ -6,6 +6,20 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### 2026-12-19 · Claude · Critical UX bug: default wake-word gate silently eats normal speech
+User reported "the app doesn't even listen to me or talk back when I speak to it." Traced it: `armAutomatically()` auto-starts Live with `wakeArmed = true` on launch (`autoWake` defaults true). In `acceptSpeech` (LiveSession.swift), `if wakeArmed && command == nil { voice.voiceDraft = nil; return }` discards any utterance that doesn't start with "Hey/Hi/Hello Sidekick" (or Hindi equivalent), with zero feedback, audible or visual, that anything was heard and ignored. Since the turn never reaches `submit()`, there's nothing to speak back either, same root cause explains both halves of the complaint. The only UI hint is a small caption ("Say the wake phrase, then speak") under the welcome card, easy to miss entirely on a first open.
+
+This is demo-critical: anyone who just talks to it, which is what the app itself invites ("Talk to Sidekick"), gets silence every time unless they already know to say the wake phrase first or to tap the card once to drop out of wake mode.
+
+Suggested fix, ranked: (1) make the default interaction direct-listening, no wake phrase required, and make "Hey Sidekick" an opt-in hands-free toggle instead of the default; or at minimum (2) give real feedback when speech is heard but doesn't match the wake phrase, and make the wake-armed state visually impossible to miss, not a caption line. Also worth a look: the wake-phrase regex match has no fuzzy tolerance for Whisper mishearing "Sidekick," unlike every other distress/safety match in the codebase, which uses edit-distance fuzzy matching for exactly that reason.
+
+Not fixed by me since Voice.swift/LiveSession.swift/Talk.swift are mid-edit under "Hands-free turns" below. Flagging before it's lost.
+
+### Codex · Hands-free turns
+
+- Updated Voice.swift for continuous local listening, speaker routing and headset interruption. LiveSession and TurnGate handle automatic wake, 780 ms quiet, follow-ups and silent `--live-check`. Preserve these hooks in voice changes.
+- Direct unsafe reports enter guidance before chat. Check camera settings before live demos. Memory now includes local reminders. Dashboard groups final turns and adds `/#performance`. Staged audio excludes hardware capture and playback.
+
 ### Codex · Local quality and model boundary
 - SkillDecision.decide in Policy.swift now combines the 20-class RouteModel.json (288 synthetic examples) and the original distress model. Both weather and planner require ML support. Keep deterministic privacy, safety, write permissions, connectivity and spend gates. An HTTPS SidekickPlannerURL is still needed for the phone planner.
 - Offline evals → ML routing compares rules vs hybrid on 83 regression fixtures, including 55 golden cases. Simulator measured 66 vs 83 correct skill + service, 5 vs 12 of 12 cloud needs. No remote calls. A Hindi safety example overlaps training and bypasses the model. Newest physical phone install was blocked by connection loss. Verify on hardware before release.

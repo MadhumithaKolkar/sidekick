@@ -3,6 +3,7 @@ import CoreLocation
 import Network
 import MessageUI
 import SwiftUI
+import UserNotifications
 
 @main struct SidekickApp: App {
   #if DEBUG
@@ -89,12 +90,18 @@ struct Turn: Identifiable {
   var hardwareCheck = false
   #endif
   @Published var addLocation = false
+  @Published var autoWake = UserDefaults.standard.object(forKey:"autoWake") as? Bool ?? true {
+    didSet { UserDefaults.standard.set(autoWake,forKey:"autoWake") }
+  }
+  @Published var live = false
+  @Published var wakeArmed = false
+  @Published var liveStatus = ""
+  @Published var reminders = [LocalReminder]()
+  var remindersWritable = true
+  var liveToken = UUID()
+  var liveTask: Task<Void,Never>?
   var safetyCheckUntil = Date.distantPast
   var awaitingSafetyCheck: Bool { Date() < safetyCheckUntil }
-  func spokenCheck(_ value: String) -> Bool {
-    if awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां","no","nahi","नहीं"].contains(Incident.normalized(value)) { return true }
-    return SkillDecision.decide(value,last:city,online:false,planner:false,spent:0).checkIn
-  }
   @Published var automaticWeather = false
   var chatHistory = [String]()
   func storePhoto(_ data: Data?, kind: Capture) {
@@ -168,6 +175,8 @@ struct Turn: Identifiable {
     }
     voice.onRecognition = { [weak self] method, elapsed in
       guard let self else { return }
+      guard !self.wakeArmed else { return }
+      self.feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:self.connected,ms:TurnGate.quietMS)
       self.feed.emit(
         "Speech", method, "On-device decoding · No audio exported", online: self.connected,
         ms: elapsed)
@@ -178,6 +187,11 @@ struct Turn: Identifiable {
       return
     }
 
+    UNUserNotificationCenter.current().delegate = ReminderAlerts.shared
+    if FileManager.default.fileExists(atPath:reminderFile.path) {
+      do { reminders = try JSONDecoder().decode([LocalReminder].self,from:Data(contentsOf:reminderFile)) }
+      catch { remindersWritable = false; self.error = "Reminders could not be loaded." }
+    }
     do {
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -286,10 +300,12 @@ struct Turn: Identifiable {
     let confirm = awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां"].contains(Incident.normalized(s))
     safetyCheckUntil = .distantPast
     if confirm && !safetyActive {
+      traceSentence(s,skill:"Safety",emergency:true,reason:"Safety check confirmed locally")
       safetyTurn("I feel unsafe",begin:true,fromSpeech:spoken)
       return
     }
     if safetyActive || Incident.starts(s) {
+      traceSentence(s,skill:"Safety",emergency:true,reason:safetyActive ? "Local follow-up" : "Direct report · start guidance")
       if safetyActive && Capture.match(s)?.0 == .safety {
         if cameraAllowed { await album.open(.safety, timed: true, incident: book.current?.id) }
         return
@@ -297,8 +313,8 @@ struct Turn: Identifiable {
       let previous = safetyActive ? book.current : nil
       safetyTurn(s, begin: !safetyActive, fromSpeech: spoken)
       if cameraAllowed, book.autoPhoto == true, let item = book.current,
-         item.shouldCapture(s, previous: previous) {
-        feed.emit("Camera", "Safety capture", "Pursuit reported · enabled by user", online: connected)
+         item.shouldCapture(s,previous:previous) || (live && spoken && previous == nil && Incident.directPhotoReport(s)) {
+        feed.emit("Camera", "Safety capture", "Direct report · camera enabled", online: connected)
         await album.open(.safety, timed: true, incident: item.id)
         if album.camera == nil {
           feed.emit("Camera", "No capture", "Camera unavailable", online: connected, status: "failed")
@@ -306,8 +322,14 @@ struct Turn: Identifiable {
       }
       return
     }
+    if Router.intent(s,last:city).reason != "Privacy protection", let reminder = LocalReminder.parse(s) {
+      traceSentence(s,skill:"Reminder",emergency:false,reason:"Local notification")
+      await addReminder(reminder,quiet:quiet)
+      return
+    }
     let decision = SkillDecision.decide(s,last:city,online:connected,
       planner:plannerEnabled && Self.plannerURL != nil,spent:spend,automatic:automaticWeather)
+    traceSentence(s,skill:decision.label,emergency:decision.checkIn,reason:decision.why)
     feed.emit("Intent",decision.prediction,decision.label+" · "+decision.why+" · "+decision.service.rawValue,
       online:connected,ms:Int(Date().timeIntervalSince(submitted)*1000))
     if let task = decision.topic {
@@ -520,7 +542,7 @@ struct Turn: Identifiable {
       Turn(
         input: label, answer: reply, decision: (cloud ? "Cloud · " : "On device · ") + reason,
         cloud: cloud))
-    if db.speak && !silent && !quiet {
+    if db.speak && !silent && !quiet && (!spoken || live || isRehearsal) {
       timer.began = { [weak self] date in
         self?.feed.emit(
           "Speech", "Speech started", "Submit to synthesizer", online: self?.connected ?? false,
@@ -583,20 +605,12 @@ struct Home: View {
       .sheet(isPresented: $a.showTrail) {
         TrailView(a: a, album: a.album, incident: a.safetyActive)
       }
-      .task(id: a.draft) {
-        let value = a.draft
-        guard a.voice.voiceDraft == value, !value.isEmpty, a.safetyActive || Incident.starts(value) || Capture.match(value) != nil || a.spokenCheck(value)
-        else {
-          return
-        }
-        do { try await Task.sleep(for: .milliseconds(a.voice.listening ? 900 : 45)) } catch {
-          return
-        }
-        guard a.draft == value, !a.busy, phase == .active else { return }
-        await a.submit()
-      }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--live-check") {
+            await Assistant(test:true).liveChecks()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--alert-check") {
             await a.alertRehearsal()
             return
@@ -705,9 +719,12 @@ struct Home: View {
       }
       .sheet(isPresented: $showTrace) { TraceSheet(a: a) }
       .sensoryFeedback(.selection, trigger: tab)
+      .onChange(of: a.wakeArmed) {
+        if a.live && !a.wakeArmed { tab = 0 }
+      }
       .onChange(of: tab) {
         if tab != 0 {
-          a.voice.stop()
+          if a.live { a.wakeArmed = true; a.voice.stop(); a.voice.hush() }
           a.decide(false)
           a.approvePlan(false)
         }
@@ -729,20 +746,36 @@ struct Home: View {
           await LocalModel.shared.warm()
         }
       }
+      .task { a.armAutomatically() }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+        if let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, value == AVAudioSession.InterruptionType.began.rawValue {
+          a.stopLive()
+        } else { a.armAutomatically() }
+      }
       .onChange(of: a.simulate) { a.reconcile() }
       .onChange(of: a.db) { a.persist() }
       .onReceive(NotificationCenter.default.publisher(for: .sidekickFinished)) { _ in a.checkShortcut() }
       .onChange(of: phase) {
-        if phase == .active { a.checkShortcut() }
+        if phase == .active { a.checkShortcut(); a.armAutomatically() }
         if phase == .background {
           a.decide(false)
           a.approvePlan(false)
           a.showPin = false
-          a.voice.stop()
-          a.voice.hush()
+          if a.autoWake && a.live {
+            a.wakeArmed = true
+            a.voice.waitingForWake = true
+            a.voice.hush()
+          } else { a.stopLive() }
         }
       }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+        if a.live, let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+          a.stopLive()
+          a.safetySpeech = false
+          a.safetyNotice = "Audio disconnected. Restart Live when ready."
+          return
+        }
         if a.safetySpeech && !a.book.speak && !a.manualSpeech && !Voice.privateOutput {
           a.voice.hush()
           a.safetySpeech = false

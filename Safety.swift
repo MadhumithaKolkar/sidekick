@@ -155,9 +155,16 @@ struct Incident: Codable, Identifiable {
         "scared of exams", "scared of spiders", "\"",
       ])
   }
+  static func directPhotoReport(_ input:String) -> Bool {
+    let s = normalized(input)
+    guard !excluded(s), !sensitive(s), !refusesSharing(s), !contains(s,["don't take","do not","no camera","no photo","नहीं लेना","मत","mat lo","without","never","no pictures","don't record"]) else { return false }
+    return ["i feel unsafe","i am unsafe","i am in danger","i feel unsafe right now","i don't feel safe","mujhe unsafe lag raha hai","मैं असुरक्षित हूँ"].contains(s)
+  }
   static func starts(_ input: String) -> Bool {
     let s = normalized(input)
-    guard !excluded(s) else { return false }
+    guard !excluded(s), !contains(s,["not feeling unsafe","don't feel unsafe","do not feel unsafe","i feel safe now","i am safe now"]) else { return false }
+    let words = SpeechQuality.words(s).joined(separator:" ")
+    if words.range(of:#"\bi (?:feel|am|m feeling) (?:unsafe|un safe|undafe)\b"#,options:.regularExpression) != nil { return true }
     return s == "emergency" || s == "help me breathe" || panic(s) || pursuit(s) || urgentRisk(s) || SpeechQuality.alarm(s)
       || contains(
         s,
@@ -391,8 +398,8 @@ struct MessagesSheet: UIViewControllerRepresentable {
     saveSafety()
     safetyActive = !incident.paused
     if first {
-      manualSpeech = false
-      safetySpeech = !isRehearsal && (book.speak || (book.headphoneReplies != false && Voice.privateOutput))
+      manualSpeech = live && fromSpeech && db.speak && (!Voice.privateOutput || book.headphoneReplies != false)
+      safetySpeech = !isRehearsal && (live ? manualSpeech : book.speak || (book.headphoneReplies != false && Voice.privateOutput))
       safetyStatus = ""
       retryArea = nil
     }
@@ -438,10 +445,10 @@ struct MessagesSheet: UIViewControllerRepresentable {
       beginShortcut(incident)
     } else if prepared && incident.pending && incident.shortcutAttempted != true {
       feed.emit("Guard", "SOS prepared", "Review recipient, image and location before sending", online: connected)
-      if !isRehearsal { reviewSOS = true }
+      if !isRehearsal && !live { reviewSOS = true }
     }
     if safetySpeech && !isRehearsal && (book.speak || Voice.privateOutput || manualSpeech) {
-      if handsFreeSafety && !reviewSOS && !incident.paused && Voice.privateOutput {
+      if !live && handsFreeSafety && !reviewSOS && !incident.paused && Voice.privateOutput {
         voice.followUp(update: { [weak self] in self?.draft = $0 }, fail: { [weak self] in self?.safetyNotice = $0 })
       }
       if book.speak || manualSpeech || Voice.privateOutput { voice.say(safetyPrompt, locale) }
@@ -471,13 +478,18 @@ struct MessagesSheet: UIViewControllerRepresentable {
     guard safetyActive, book.current?.id == id else { return }
     safetyPrompt = Voice.phrase(key,replyLanguage)
     if safetySpeech && !isRehearsal && (book.speak || Voice.privateOutput || manualSpeech) {
-      if handsFreeSafety && Voice.privateOutput {
+      if !live && handsFreeSafety && Voice.privateOutput {
         voice.followUp(update:{ [weak self] in self?.draft = $0 },fail:{ [weak self] in self?.safetyNotice = $0 })
       }
       if book.speak || manualSpeech || Voice.privateOutput { voice.say(safetyPrompt,locale) }
     }
   }
   func pauseSafety() {
+    let listenAgain = live && autoWake && !isRehearsal
+    stopLive()
+    if listenAgain {
+      Task { @MainActor in self.armAutomatically() }
+    }
     handsFreeSafety = false
     if !isRehearsal { AlertHandoff().clear() }
     voice.stop()
@@ -538,6 +550,8 @@ struct SafetyRoom: View {
           }.accessibilityLabel("Toggle spoken prompts")
           Button("Pause") { a.pauseSafety() }.buttonStyle(.bordered)
         }
+        if a.live { LiveBar(a:a,v:v) }
+        else { Button("Start live conversation"){ a.startLive() }.foregroundStyle(Color.lime) }
         HStack {
           Link("112 · India", destination: URL(string: "tel:112")!).frame(
             maxWidth: .infinity, minHeight: 44
@@ -562,7 +576,10 @@ struct SafetyRoom: View {
             }
             Text(a.safetyPrompt.isEmpty ? item.step.ask(a.replyLanguage) : a.safetyPrompt).font(.studio(21)).fixedSize(
               horizontal: false, vertical: true)
-            if item.step == .danger && !item.handedOff && !item.requested {
+            if a.live {
+              Text("Answer aloud. Say “skip”, “help me breathe”, “take a safety photo” or “stop”.").font(.caption).foregroundStyle(Color.lime)
+            }
+            if !a.live && item.step == .danger && !item.handedOff && !item.requested {
               HStack {
                 ForEach(["Yes", "No", "Not sure"], id: \.self) { s in
                   Button(s) { a.safetyTurn(s) }.buttonStyle(.bordered)
@@ -646,13 +663,7 @@ struct SafetyRoom: View {
           .lineLimit(1...3).autocorrectionDisabled().focused($typing)
           Button {
             typing = false
-            Task {
-              if v.listening {
-                v.finish()
-              } else {
-                await v.start("auto", update: { a.draft = $0 }, fail: { a.error = $0 })
-              }
-            }
+            if a.live { a.stopLive() } else { a.startLive() }
           } label: {
             Image(systemName: v.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44)
           }.accessibilityLabel("Speak")

@@ -234,7 +234,9 @@ struct SkillDecision {
     }
     let ordinary = base == .chat || base == .recall
     let topic = Topic.detect(input)
-    if learned && ordinary && topic == nil && tag != "listen" && OfflineIntent.shouldAsk(input,intent:base,result:OfflineIntent.assess(input)) {
+    let concern = OfflineIntent.assess(input)
+    let modelRisk = tag == "safety" && concern != nil && !Incident.contains(s,["i feel safe","i am safe","i'm safe","i feel fine","i don't feel unsafe","i do not feel unsafe","i was safe"])
+    if learned && ordinary && topic == nil && tag != "listen" && (modelRisk || OfflineIntent.shouldAsk(input,intent:base,result:concern)) {
       d.checkIn = true; d.intent = .chat; d.why = "Possible distress · Ask locally"
       return d
     }

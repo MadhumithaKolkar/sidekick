@@ -2,6 +2,11 @@
 #include <TargetConditionals.h>
 #include <whisper/whisper.h>
 #include <string.h>
+void *sk_speech_cpu(const char *path) {
+    struct whisper_context_params p = whisper_context_default_params();
+    p.use_gpu = false;
+    return whisper_init_from_file_with_params(path,p);
+}
 void *sk_speech_init(const char *path) {
     struct whisper_context_params p = whisper_context_default_params();
 #if TARGET_OS_SIMULATOR
@@ -24,6 +29,7 @@ int sk_speech_decode(void *context,const float *audio,int count,const char *lang
     if (retry && strcmp(language,"en")==0) p.initial_prompt="Saved places, landmarks, parking and directions.";
     if (retry == 2) p.initial_prompt="यात्रा के दौरान गाड़ी और रास्ते की जानकारी।";
     if (!retry && strcmp(language,"hi")==0) p.initial_prompt="नमस्कार, आप कैसे हैं? मैं ठीक हूँ। आज का दिन अच्छा है।";
+    if (retry == 3) p.initial_prompt="Hey Sidekick, are you there?";
     if(whisper_full(context,p,audio,count)!=0 || whisper_full_n_segments(context)<1)return -1;
     const char *text=whisper_full_get_segment_text(context,0);
     if(!text || strlen(text)>=capacity)return -1;

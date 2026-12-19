@@ -21,7 +21,16 @@ const label=r=>esc(name(r))+' · '+esc(date(r));
 let mode='offline',preview=false,remembered=null;
 const complete=r=>r.some(e=>e.kind==='Run'&&e.action==='Complete');
 const liveRun=r=>name(r)==='Live';
-const historyForMode=()=>runs.filter(r=>mode==='live'?liveRun(r):!liveRun(r)&&complete(r));
+let archive=false;
+const freshLive=r=>liveRun(r)&&r.some(t=>t.kind==='Sentence');
+const historyForMode=()=>{
+ const seen=new Set();
+ return runs.filter(r=>{
+  if(mode==='live')return freshLive(r);
+  if(liveRun(r)||!complete(r)||(!archive&&seen.has(name(r))))return false;
+  seen.add(name(r));return true
+ })
+};
 function switchMode(next){
  if(mode==='offline'&&current()&&!liveRun(current()))remembered=active;
  mode=next;follow=mode==='live';preview=false;jump=false;
@@ -60,14 +69,19 @@ function qualityPanel(){
 function show(){
  const r=current(),live=mode==='live';
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
- document.querySelectorAll('[data-tab]').forEach(b=>b.hidden=live&&b.dataset.tab!=='trace');
+ document.querySelectorAll('[data-tab]').forEach(b=>b.hidden=live&&!['trace','performance'].includes(b.dataset.tab));
  $('historyTitle').textContent=live?'LIVE SESSIONS':'COMPLETED RUNS';
  const source=globalThis.location?.port==='8765'?'Simulator':globalThis.location?.port==='8767'?'iPhone traces':'Local traces';
  $('scope').textContent=source+(live?' · conversations':' · completed tests');
- $('export').hidden=view==='quality'||!r;
+ $('export').hidden=['performance','quality'].includes(view)||!r;
  $('live').hidden=!live;
  $('live').classList.toggle('active',follow);
  $('runs').innerHTML=historyForMode().map(t=>'<button data-id="'+esc(id(t))+'" class="'+(t===r?'active':'')+'">'+esc(name(t))+'<small>'+esc(date(t))+' · '+(checks(t).length?passes(t)+'/'+checks(t).length:turns(t).length+' turns')+'</small></button>').join('');
+ if(!live)$('runs').innerHTML+='<button data-history="toggle">'+(archive?'Latest per suite':'Show earlier runs')+'</button>';
+ if(view==='performance'){
+  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',b.dataset.tab===view));
+  performancePanel(source);return
+ }
  if(!r||view==='quality'){
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',view===b.dataset.tab));
   if(view==='quality'&&!live){qualityPanel();return}
@@ -97,6 +111,7 @@ function show(){
   } else intentPanel(r);
  }else if(view==='evidence'){
  const specs=[
+ ['P1 · Live voice','Hands-free voice','Synthetic audio through the on-device endpoint, transcription and safety flow. No hardware dispatch.'],
  ['P1 · Safety workflow','Panic and handoff','Interruption, grounding, landmark and test draft. Check the separate Messages result.'],
  ['P1 · Camera','Physical rear camera','Real capture and local reload on a staged target.'],
  ['P1 · Multilingual','Silent audio stress','Synthetic speech decisions. Live microphone reliability remains unmeasured.'],
@@ -118,6 +133,7 @@ function show(){
    return '<tr><td>'+esc(area)+'</td><td>'+links+'</td><td>'+pill(good+' / '+total,good===total?'good':'bad')+'</td><td>'+esc(detail)+(failures.length?'<div>'+esc(failures.join(', '))+'</div>':'')+'</td></tr>';
  });
  $('pane').innerHTML='<h2>Latest completed runs</h2><p class="sub">Each row links to its own run. Checks measure different behaviors and do not predict a judge score.</p>'+table(['Rubric','Evidence','Passed','Scope'],rows);
+ }else if((live||name(r)==='Hands-free voice')&&view==='trace'&&r.some(t=>t.kind==='Sentence')){sentencePanel(r)
  }else if(view==='trace'){
  const list=r.filter(t=>!['Check','Run'].includes(t.kind)).filter(t=>filter==='All'||(filter==='Routes'?['Route','Policy','Intent','Guard'].includes(t.kind):filter==='Safety'?t.kind==='Safety'||t.action.startsWith('Safety'):filter==='Memory'?/memory|private|recall/i.test(t.action):filter==='Cloud'?t.route==='Cloud':filter==='Offline'?!t.online:t.kind==='Speech'));
  $('pane').innerHTML='<div class="line"><div class="filter">'+['All','Routes','Memory','Safety','Cloud','Offline','Speech'].map(f=>'<button data-filter="'+f+'" class="'+(filter===f?'selected':'')+'">'+f+'</button>').join('')+'</div><span class="sub">'+list.length+' events · newest first</span></div>'+table(['Event','Decision','Signal','Route','Reason','Time'],list.reverse().map(t=>'<tr id="step'+t.step+'" class="'+(selected===t.step?'focus':'')+'"><td>'+esc(t.kind)+' <span class="sub">#'+t.step+'</span></td><td>'+esc(t.action)+'</td><td>'+pill(t.online?'Online':'Offline',t.online?'':'warn')+'</td><td>'+pill(t.route,t.route==='Cloud'?'warn':'good')+'</td><td>'+esc(t.reason)+(t.status==='failed'?' '+status('failed'):'')+'</td><td>'+latency(t.ms)+'</td></tr>'));
@@ -139,6 +155,11 @@ function select(run){active=run;selected=base=null;filter='All';intentFilter=rou
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
+ if(d.history){archive=!archive;show();return}
+ if(d.fresh){
+  if(mode==='live'){localStorage.setItem('freshAfter',String(Math.max(...runs.filter(liveRun).flatMap(r=>r.map(t=>t.time)),0)));prev='';active=null;follow=true}
+  return
+ }
  if(d.mode){switchMode(d.mode);return}
  if(d.preview){preview=!preview;show();return}
  if(d.inspect){follow=false;select(d.inspect);return}
@@ -149,7 +170,7 @@ document.onclick=e=>{
  if(d.filter){filter=d.filter;selected=null;show()}
  if(d.step){selected=Number(d.step);filter='All';view='trace';show();$('step'+selected)?.scrollIntoView({block:'center',behavior:'smooth'})}
 };
-$('live').onclick=()=>{follow=true;const r=runs.find(liveRun);if(r)select(id(r));else $('notice').textContent='Launch Sidekick in the simulator to start a live session.'};
+$('live').onclick=()=>{follow=true;const r=runs.find(freshLive);if(r)select(id(r));else $('notice').textContent='Launch Sidekick in the simulator to start a live session.'};
 $('export').onclick=()=>{if(!current())return;let a=document.createElement('a');a.download='sidekick-'+active.slice(0,7)+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(current(),null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 async function run(mode){
  try{let res=await fetch('/run/'+mode,{method:'POST',headers:{'X-Sidekick':'eval'}});if(!res.ok)throw Error();follow=false;jump=true;$('notice').textContent='Queued. Keep the debug simulator open outside safety mode.'}
@@ -162,22 +183,23 @@ async function poll(){
  $('connection').textContent='●  Local trace reader · connected';
  if(raw!==prev){
  prev=raw;const obj=JSON.parse(raw);let grouped=new Map();
- for(const e of obj.events){if(!grouped.has(e.run))grouped.set(e.run,[]);grouped.get(e.run).push(e)}
+ const cutoff=Number(localStorage.getItem('freshAfter')||0);
+ for(const e of obj.events){if(e.suite==='Live'&&e.time<=cutoff)continue;if(!grouped.has(e.run))grouped.set(e.run,[]);grouped.get(e.run).push(e)}
  runs=[...grouped.values()].sort((a,b)=>b[0].time-a[0].time);
  $('actions').hidden=obj.readOnly;
  if(jump&&!obj.queued&&runs[0]&&!liveRun(runs[0])&&complete(runs[0])){mode='offline';select(id(runs[0]));jump=false;$('notice').textContent=''}
  if(view==='routing' && (!current() || name(current())!=='ML routing') && runs.some(t=>name(t)==='ML routing'&&complete(t)))pickRouting()
- if(follow){const latest=runs.find(t=>liveRun(t)&&turns(t).length)||runs.find(liveRun);if(latest)active=id(latest)}
+ if(follow){const latest=runs.find(freshLive);if(latest)active=id(latest)}
  if(!current()||liveRun(current())!==(mode==='live')){
    const list=historyForMode();active=list[0]?.[0].run;
-   if(view!=='quality') view=mode==='offline'?'checks':'trace';
+   if(view!=='quality'&&view!=='performance') view=mode==='offline'?'checks':'trace';
  }
  if(openRouting&&runs.length){pickRouting();openRouting=false}
  if(openIntent&&runs.length){pickIntent();openIntent=false}
  show()
  }
  }catch{$('connection').textContent='Local reader disconnected';prev=''}
- setTimeout(poll,350)
+ setTimeout(poll,document.hidden?4000:850)
 }
 let routerFilter='all',openRouting=globalThis.location?.hash==='#routing';
 function pickRouting(){
@@ -192,6 +214,8 @@ function pickIntent(){
  if(target)active=id(target);
  follow=false;view='intent';intentFilter='all';
 }
+if(globalThis.location?.hash==='#performance')view='performance';
+if(globalThis.location?.hash==='#live'){mode='live';follow=true}
 if(globalThis.location?.hash==='#quality')view='quality';
 poll();
 
@@ -254,4 +278,50 @@ function routerPanel(r){
  '<p class="sub">Synthetic regression fixtures. Guarded cases bypass prediction. Uncertain predictions cannot start a cloud call. Skill accuracy here includes deterministic fallbacks.</p>'+
  table(['Case','Expected','Rules','ML prediction','Final decision','Outcome'],rows.filter(groups[routerFilter][1]).map(t=>'<tr><td>'+esc(t.id)+'</td><td>'+fmt(t.want,t.service)+'</td><td>'+fmt(t.rule,t.prior)+'</td><td>'+esc(t.model)+'</td><td>'+fmt(t.skill,t.route)+'</td><td>'+pill(t.ok?(t.old?'Passed':'Recovered'):(t.old?'Regressed':'Failed'),t.ok?'good':'bad')+'</td></tr>'))+
  '<details><summary>Production checks still open</summary><p>Physical phone planner connectivity, a metered 15-turn session, noisy live speech across languages and unattended alert delivery need independent verification.</p></details>';
+}
+
+// A Sentence event is emitted once after local speech recognition finalizes.
+// Reasons contain only allowlisted demo phrases or on-device redactions.
+function sentencePanel(r){
+ const groups=[];
+ for(const event of r){
+  if(event.kind==='Sentence')groups.push([event]);
+  else if(groups.length&&!['Speech','Timing'].includes(event.kind))groups.at(-1).push(event);
+ }
+ $('pane').innerHTML='<div class="line"><h2>Completed sentences</h2>'+(liveRun(r)?'<button data-fresh="yes">Clear live view</button>':'')+'</div><p class="sub">Only fixed demo sentences can appear verbatim. Other turns show a private summary. Expand a turn to inspect decisions.</p>'+
+ groups.map(([head,...steps],i)=>{
+  const [phrase,skill,...why]=head.reason.split(' · ');
+  const turn=steps.find(t=>t.kind==='Turn'), sent=steps.some(t=>t.route==='Cloud');
+  return '<details class="sentence" id="step'+(turn??head).step+'"><summary>'+pill(head.action,head.action==='Emergency'?'bad':'good')+' <b>'+esc(phrase)+'</b><br><span class="sub">Turn '+(i+1)+' · '+esc(skill)+' · '+(sent?'Cloud':turn?'Local':'Processing')+' · '+esc(why.join(' · '))+'</span></summary>'+
+   table(['Stage','Decision','Reason','Time'],steps.map(t=>'<tr><td>'+esc(t.kind)+'</td><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td><td>'+latency(t.ms)+'</td></tr>'))+'</details>';
+ }).reverse().join('');
+}
+function performancePanel(source){
+ const q=(xs,p)=>xs.length?[...xs].sort((a,b)=>a-b)[Math.ceil(p*xs.length)-1]:null;
+ const measure=(suite,predicate)=>runs.filter(r=>name(r)===suite&&(liveRun(r)||complete(r)))
+   .map(r=>({r,ms:r.filter(t=>t.ms!=null&&predicate(t)).map(t=>t.ms)})).filter(x=>x.ms.length);
+ const specs=[
+  ['Local transcription','Hands-free voice',t=>t.kind==='Speech'&&t.action==='Whisper','Synthetic utterance · Whisper decode'],
+  ['Reply ready','Hands-free voice',t=>t.action==='Reply ready','Endpoint to prepared response · excludes playback'],
+  ['Audio stress','Silent audio stress',t=>t.kind==='Turn','Fixture read, decode and classification'],
+  ['Local Qwen','Qwen latency',t=>t.kind==='Turn','Complete text generation · cold and warm'],
+  ['Offline safety','Offline safety',t=>t.kind==='Turn'&&t.route==='Local','After submission · mixed local skills'],
+  ['Interruption','Interruption',t=>t.action==='Complete','Synthetic audio including leading silence'],
+  ['Live transcription','Live',t=>t.action==='Whisper','Recorded live session · Whisper decode'],
+  ['Live turn handler','Live',t=>t.action==='Turn handled','Final transcript to handler completion · includes approval waits'],
+  ['Speech start','Live',t=>t.action==='Speech started','Submit to synthesizer start · recorded subset']
+ ].map(([label,suite,pred,scope])=>({label,scope,samples:measure(suite,pred)}));
+ $('title').textContent='Performance';
+ $('meta').textContent=source+'  /  LOCAL LATENCY BASELINES';
+ const primary=[0,1,2,3].map(i=>specs[i]);
+ $('metrics').innerHTML=primary.map(s=>metric(s.label,latency(q(s.samples[0]?.ms??[],.5)),'Median · '+(s.samples[0]?.ms.length||0)+' samples')).join('');
+ const history=specs.map(({label,scope,samples})=>{
+  const a=samples[0],b=samples[1],median=q(a?.ms??[],.5),prior=q(b?.ms??[],.5);
+  const diff=prior==null||a.ms.length!==b.ms.length?'—':(median>prior?'+':'')+(median-prior)+' ms';
+  return '<tr><td>'+esc(label)+'<br><span class="sub">'+esc(scope)+'</span></td><td>'+(a?esc(date(a.r)):'No data')+'</td><td>'+(a?.ms.length??0)+'</td><td>'+latency(median)+'</td><td>'+latency(q(a?.ms??[],.95))+'</td><td>'+diff+'</td></tr>'
+ });
+ $('timeline').innerHTML='<h2>Latest measurements</h2>'+table(['Stage','Run','N','Median','p95','Δ median'],history)+'<p class="sub">Changes compare adjacent runs of the same stage with equal sample counts. Negative means faster. Samples can include failed trials.</p>';
+ const windows=measure('Hands-free voice',t=>t.action==='Endpoint');
+ $('pane').innerHTML='<h2>Timing history</h2><p class="sub">Quiet window · '+latency(windows[0]?.ms[0])+' configured. The pause and acoustic playback delay are excluded from reply-ready measurements. Missing measurements are shown as —.</p>'+
+ specs.filter(s=>s.samples.length).map(s=>'<details><summary>'+esc(s.label)+' · '+s.samples.length+' runs</summary>'+table(['Date','Run','N','Median','p95','Max'],s.samples.map(x=>'<tr><td>'+esc(date(x.r))+'</td><td>'+esc(id(x.r).slice(0,7))+'</td><td>'+x.ms.length+'</td><td>'+latency(q(x.ms,.5))+'</td><td>'+latency(q(x.ms,.95))+'</td><td>'+latency(q(x.ms,1))+'</td></tr>'))+'</details>').join('')
 }
