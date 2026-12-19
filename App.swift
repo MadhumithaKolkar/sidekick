@@ -23,6 +23,25 @@ struct Turn: Identifiable {
   var cloud = false
 }
 @MainActor class Assistant: ObservableObject {
+  @Published var plannerEnabled = false
+  @Published var proposalTopic: Topic?
+  @Published var charges =
+    UserDefaults.standard.dictionary(forKey: "plannerCosts") as? [String: Double] ?? [:]
+  var plannerReply: CheckedContinuation<Bool, Never>?
+  @Published var book = SafetyBook()
+  @Published var safetyActive = false
+  @Published var safetySpeech = false
+  @Published var showTrail = false
+  @Published var fetching = false
+  @Published var safetySaved = true
+  @Published var safetyStatus = ""
+  @Published var safetyNotice = ""
+  @Published var mapStatus = ""
+  @Published var areas = [Area]()
+  @Published var areaID: String?
+  var retryArea: Area?, mapJob: Task<Void, Never>?
+  var safetyWritable = true
+  let feed: EvaluationFeed
   @Published var traces = [UUID: TurnTrace]()
   private let timer = SpeechTimer()
   let album = Album()
@@ -37,7 +56,9 @@ struct Turn: Identifiable {
     }
     func save(_ point: CLLocation?) {
       do {
-        _ = try album.save(data, kind: kind, location: point)
+        let saved = try album.save(data, kind: kind, location: point)
+        if kind == .safety { attachSafetyPhoto(saved.id) }
+        feed.emit("Camera", "Photo saved", "Local storage only", online: connected)
         turns.append(
           Turn(
             input: kind.rawValue,
@@ -77,10 +98,18 @@ struct Turn: Identifiable {
   let file: URL
   var writable = true
   init(test: Bool = false) {
+    feed = EvaluationFeed(test: test)
     file = URL.applicationSupportDirectory.appending(
       path: test ? "rehearsal.json" : "sidekick-v1.json")
     voice.speaker.delegate = timer
+    voice.onRecognition = { [weak self] method, elapsed in
+      guard let self else { return }
+      self.feed.emit(
+        "Speech", method, "On-device decoding · No audio exported", online: self.connected,
+        ms: elapsed)
+    }
     if test {
+      try? FileManager.default.createDirectory(at: mapFolder, withIntermediateDirectories: true)
       db.speak = false
       return
     }
@@ -95,10 +124,15 @@ struct Turn: Identifiable {
       writable = false
       self.error = "Couldn't load local data. Saves disabled to protect the original."
     }
+    loadSafety()
+    feed.emit("Run", "Live session", "Redacted event stream", online: connected)
     monitor.pathUpdateHandler = { path in
       Task { @MainActor in
         self.online = path.status == .satisfied
-        if !self.connected { self.decide(false) }
+        if !self.connected {
+          self.decide(false)
+          self.approvePlan(false)
+        }
         self.reconcile()
       }
     }
@@ -119,6 +153,15 @@ struct Turn: Identifiable {
     }
   }
   func reconcile() {
+    if connected && book.incidents.contains(where: { $0.filed == nil }) {
+      book.reconnect(true)
+      saveSafety()
+      feed.emit(
+        "Safety", "Demo filed", "Connectivity restored · local reference only", online: true)
+    }
+    if connected, let retryArea, book.autoMaps, safetyActive {
+      download(retryArea, automatic: true)
+    }
     let count = db.flush(online: connected)
     if count > 0 && persist() {
       turns.append(
@@ -142,6 +185,7 @@ struct Turn: Identifiable {
     db.language == "English" ? en : db.language == "Hindi" ? hi : mix
   }
   func scan(_ text: String) {
+    feed.emit("Turn", "Read sign", "Camera input isolated from actions", online: connected)
     turns.append(
       Turn(
         input: "Camera · read only",
@@ -169,7 +213,41 @@ struct Turn: Identifiable {
     var reply = ""
     var label = s
     var silent = false
+    if safetyActive || Incident.starts(s) {
+      if safetyActive && Capture.match(s)?.0 == .safety {
+        await album.open(.safety)
+        return
+      }
+      safetyTurn(s, begin: !safetyActive)
+      return
+    }
+    if let task = Topic.detect(s) {
+      await plan(task, s)
+      return
+    }
+    let phrase = Incident.normalized(s)
+    if Incident.contains(
+      phrase,
+      [
+        "going on a hike", "going on a trip", "going hiking", "plan a trek", "offline map",
+        "show my map", "save a checkpoint", "save a waypoint", "lost my way", "i am lost",
+        "i'm lost", "raasta bhool", "रास्ता भूल", "मैप", "नक्शा",
+      ])
+    {
+      if phrase.contains("checkpoint") || phrase.contains("waypoint") {
+        mark(nil, downloadMap: false)
+      }
+      showTrail = true
+      feed.emit(
+        "Turn", "Trip preparation", "Offer offline map and return points", online: connected)
+      db.logs.append(Log(route: "Device · Trip", ms: 0))
+      persist()
+      return
+    }
     if let (kind, create) = Capture.match(s) {
+      feed.emit(
+        "Turn", "Photo memory", create ? "Local camera requested" : "Search local album",
+        online: connected)
       let answer: String
       if create {
         await album.open(kind)
@@ -190,6 +268,15 @@ struct Turn: Identifiable {
     }
     let intent = Router.intent(s, last: city)
     currentQuestion = intent.reason == "Privacy protection" ? "Private request" : s
+    let routeEvidence: String
+    if case .weather = intent {
+      routeEvidence =
+        connected
+        ? "Fresh temperature needed · No local live feed" : "Live feed unavailable · Stay local"
+    } else {
+      routeEvidence = intent.reason
+    }
+    feed.emit("Route", intent.evalLabel, routeEvidence, online: connected)
     let classification = Int(Date().timeIntervalSince(submitted) * 1000)
     var reason = intent.reason
     status = "Thinking locally · " + reason
@@ -217,10 +304,11 @@ struct Turn: Identifiable {
         "Main sun rahi hoon. Save nahi karungi.")
       silent = true
     case .safety:
-      reply = tr(
-        "I’m here. This demo can’t contact help.", "मैं यहाँ हूँ। यह डेमो मदद नहीं बुला सकता।",
-        "Main yahin hoon. Demo help nahi bula sakta.")
-      pending = "Safety check"
+      if Incident.starts(s) {
+        safetyTurn(s, begin: true)
+        return
+      }
+      reply = "I’m listening. Nothing was sent."
       silent = true
     case .checkin:
       pending = "Arrived safely"
@@ -246,6 +334,7 @@ struct Turn: Identifiable {
           reply = "I stayed on this phone. No weather request was sent."
           break
         }
+        feed.emit("Policy", "Weather approved", "Preset city coordinates only", online: connected)
         cloud = true
         reason = "Live weather · Open-Meteo"
         status = "Calling cloud · Live weather"
@@ -266,6 +355,7 @@ struct Turn: Identifiable {
       if db.remember {
         let n = Note(text: value)
         db.notes.append(n)
+        reason = "Explicit memory request"
         lastNote = n.id
         reply =
           tr("Saved in Memory.", "याद रख लिया।", "Yaad rakh liya.")
@@ -276,10 +366,12 @@ struct Turn: Identifiable {
     case .recall:
       if let n = Router.resolve(s, notes: db.notes, last: lastNote) {
         lastNote = n.id
+        reason = "Matched a saved note"
         reply = n.text
         silent =
           reply.contains(where: { $0.isNumber }) || Router.intent(reply, last: city) == .block
       } else {
+        reason = "No matching fact · Abstained"
         reply = tr(
           "I don’t know. You haven’t told me that.", "मुझे नहीं पता। आपने यह नहीं बताया।",
           "Mujhe nahi pata. Aapne nahi bataya.")
@@ -323,13 +415,22 @@ struct Turn: Identifiable {
       policy: cloud
         ? "Allowed · GET to Open-Meteo with preset coordinates only"
         : "Local only · No network request")
-    if !persist() { reply = "I couldn’t save this turn reliably." }
+    if !persist() {
+      reply = "I couldn’t save this turn reliably."
+      reason = "Storage failure"
+    }
+    feed.emit(
+      "Turn", intent.evalLabel, reason, online: connected, remote: cloud, ms: log.ms,
+      status: route.contains("failed") || reason == "Storage failure" ? "failed" : "observed")
     turns.append(
       Turn(
         input: label, answer: reply, decision: (cloud ? "Cloud · " : "On device · ") + reason,
         cloud: cloud))
     if db.speak && !silent && !quiet {
       timer.began = { [weak self] date in
+        self?.feed.emit(
+          "Speech", "Speech started", "Submit to synthesizer", online: self?.connected ?? false,
+          ms: Int(date.timeIntervalSince(submitted) * 1000))
         self?.traces[log.id]?.speechMs = Int(date.timeIntervalSince(submitted) * 1000)
       }
       voice.say(reply, locale)
@@ -345,7 +446,9 @@ struct Home: View {
   @Environment(\.scenePhase) var phase
   var body: some View {
     VStack(spacing: 0) {
-      if tab == 0 {
+      if a.safetyActive {
+        SafetyRoom(a: a, v: a.voice, album: a.album)
+      } else if tab == 0 {
         Talk(a: a, v: a.voice, camera: $camera, tab: $tab)
       } else {
         Library(a: a, tab: $tab)
@@ -358,31 +461,88 @@ struct Home: View {
           }.foregroundStyle(Color.lime)
         }
       }
-      Divider()
-      HStack(spacing: 0) {
-        ForEach(0..<4, id: \.self) { index in
-          Button {
-            tab = index
-          } label: {
-            VStack(spacing: 5) {
-              Image(
-                systemName: ["waveform", "bookmark", "chart.bar", "slider.horizontal.3"][index]
-              ).font(.system(size: 20, weight: .medium)).frame(height: 25)
-              Text(["Talk", "Memory", "Activity", "Settings"][index]).font(.studio(11))
-            }.foregroundStyle(tab == index ? Color.lime : .muted).frame(
-              maxWidth: .infinity, minHeight: 60)
-          }.buttonStyle(Tactile()).accessibilityAddTraits(tab == index ? .isSelected : [])
+      if !a.safetyActive {
+        Divider()
+        HStack(spacing: 0) {
+          ForEach(0..<4, id: \.self) { index in
+            Button {
+              tab = index
+            } label: {
+              VStack(spacing: 5) {
+                Image(
+                  systemName: ["waveform", "bookmark", "chart.bar", "slider.horizontal.3"][index]
+                ).font(.system(size: 20, weight: .medium)).frame(height: 25)
+                Text(["Talk", "Memory", "Activity", "Settings"][index]).font(.studio(11))
+              }.foregroundStyle(tab == index ? Color.lime : .muted).frame(
+                maxWidth: .infinity, minHeight: 60)
+            }.buttonStyle(Tactile()).accessibilityAddTraits(tab == index ? .isSelected : [])
+          }
         }
       }
     }.font(.studio(16, false)).foregroundStyle(Color.paper).background(
       Color.graphite.ignoresSafeArea()
     ).tint(.lime).preferredColorScheme(.dark)
+      .sheet(isPresented: $a.showTrail) {
+        TrailView(a: a, album: a.album, incident: a.safetyActive)
+      }
+      .task(id: a.draft) {
+        let value = a.draft
+        guard a.voice.voiceDraft == value, !value.isEmpty, a.safetyActive || Incident.starts(value)
+        else {
+          return
+        }
+        do { try await Task.sleep(for: .milliseconds(a.voice.listening ? 1250 : 150)) } catch {
+          return
+        }
+        guard a.draft == value, !a.busy, phase == .active else { return }
+        await a.submit()
+      }
+      .task {
+        #if DEBUG && targetEnvironment(simulator)
+          let folder = a.feed.directory
+          try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+          let request = folder.appending(path: "suite.request")
+          if ProcessInfo.processInfo.arguments.contains("--speech-test") {
+            await Assistant(test: true).audioTests()
+          }
+          if ProcessInfo.processInfo.arguments.contains("--plan-test") {
+            let sample = Assistant(test: true)
+            sample.feed.suite = "Gemini planning"
+            sample.plannerEnabled = true
+            sample.online = true
+            sample.draft = "Compare conserving battery versus location checkpoints during a hike"
+            Task {
+              while sample.proposalTopic == nil && sample.turns.isEmpty { await Task.yield() }
+              sample.approvePlan(true)
+            }
+            await sample.submit(quiet: true)
+            let passed = sample.db.logs.last?.route.contains(" in / ") == true
+            sample.feed.emit(
+              "Check", "Metered plan", "Provider usage returned and under budget", online: true,
+              status: passed && sample.spend < 100 ? "passed" : "failed")
+            sample.feed.emit("Run", "Complete", "Synthetic planning test", online: true)
+          }
+          if ProcessInfo.processInfo.arguments.contains("--dashboard-tests") {
+            for live in [false, false, true] { await Assistant(test: true).runSuite(liveMap: live) }
+          }
+          while !Task.isCancelled {
+            if let mode = try? String(contentsOf: request, encoding: .utf8),
+              ["offline", "map", "audio"].contains(mode), !a.safetyActive, !a.voice.listening, !a.busy
+            {
+              try? FileManager.default.removeItem(at: request)
+              if mode=="audio"{await Assistant(test:true).audioTests()}else{await Assistant(test: true).runSuite(liveMap: mode == "map")}
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+          }
+        #endif
+      }
       .sheet(isPresented: $showTrace) { TraceSheet(a: a) }
       .sensoryFeedback(.selection, trigger: tab)
       .onChange(of: tab) {
         if tab != 0 {
           a.voice.stop()
           a.decide(false)
+          a.approvePlan(false)
         }
       }
       .task {
@@ -402,10 +562,12 @@ struct Home: View {
           await LocalModel.shared.warm()
         }
       }
+      .onChange(of: a.simulate) { a.reconcile() }
       .onChange(of: a.db) { a.persist() }
       .onChange(of: phase) {
         if phase == .background {
           a.decide(false)
+          a.approvePlan(false)
           a.showPin = false
           a.voice.stop()
           a.voice.speaker.stopSpeaking(at: .immediate)
@@ -595,10 +757,10 @@ private struct TraceSheet: View {
       List {
         Section("This session") {
           Text(
-            "\(a.db.logs.count) events · \(a.db.logs.filter{$0.route.hasPrefix("Open")}.count) weather attempts · ₹0"
+            "\(a.db.logs.count) events · \(a.db.logs.filter{$0.isCloud}.count) service attempts · \(a.costLabel)"
           )
           Text(
-            "Each weather lookup uses Open-Meteo’s free noncommercial endpoint. No paid model calls."
+            "Paid-equivalent estimate · ₹100/USD. Failed planning attempts reserve 5 paise."
           ).font(.footnote)
           Text(
             "Processing excludes time waiting for approval. Speech measures Send to synthesizer start, including approval."

@@ -7,19 +7,28 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		06118D2C184B2DF263D18112 /* Eval.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A5E83CDFD9FC8105EA8035 /* Eval.swift */; };
 		1942CB53AEABA738155A841A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 168861D20ED39137B1C6BE98 /* Foundation.framework */; };
 		1C1B994A95A75896FB934DAF /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60D51D4636B27FFE19A67C2 /* Library.swift */; };
 		2608D49482CFEC71DD7728AA /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = BBD9C779FF6DD71533FFC839 /* Fonts */; };
+		35440B5F80DA5FAF4736691E /* Trail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8983C32C464531BE6691A7EC /* Trail.swift */; };
 		56D568CFB932B7CC3424DDA1 /* Policy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA0E1DAD56534FA537CBC7C /* Policy.swift */; };
 		5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */ = {isa = PBXBuildFile; fileRef = 0FCB39EBB832BDFF966B18F6 /* sidekick.gguf */; };
+		6276519874FDCD0C3906F0C5 /* Hearing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D833C864CEDBC598D3DF029 /* Hearing.swift */; };
 		62A4C2E35D48052873F25674 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C606C1DF3E91BD5B1588FAA8 /* Voice.swift */; };
+		6641822B5FC3C728D3CED839 /* Planner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F66CBF90AF946FC4E194C88 /* Planner.swift */; };
+		7BC3FF9BF3C8BA7324B2EB3D /* ggml-base.bin in Resources */ = {isa = PBXBuildFile; fileRef = 2F0928BF63652F1C4EF9E960 /* ggml-base.bin */; };
+		802F8022012B5BB776DBEAD5 /* whisper.xcframework in Embed Whisper */ = {isa = PBXBuildFile; fileRef = 24C3C516A8AD7C2479882007 /* whisper.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		92FDE9EA0CF767DB2CFCDC4E /* llama.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3B06ECF2522C24484400A98A /* llama.xcframework */; };
 		964A7821E5C63BBC04D397DE /* Places.swift in Sources */ = {isa = PBXBuildFile; fileRef = E847436BC3F71BF9746FC59F /* Places.swift */; };
 		9E5C41A1B4E93B76A82F4553 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C56D1E7A42D21382E6963BF /* App.swift */; };
 		B38396D8A2467098C0D15D16 /* Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5247A55D1C1BB0ED645049FE /* Engine.swift */; };
 		BB5C41A1B4E93B76A82F4553 /* Talk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56D1E7A42D21382E6963BF /* Talk.swift */; };
 		CB3CC7BE018AB889528A7781 /* LocalModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C60346C09E05100D85E80CC /* LocalModel.swift */; };
+		DE4B28F7656DB858BCB4AF91 /* whisper.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 24C3C516A8AD7C2479882007 /* whisper.xcframework */; };
+		E66140708481DB1E0E00EBAB /* SpeechBridge.c in Sources */ = {isa = PBXBuildFile; fileRef = 9F313F1E0A7462F22E12B086 /* SpeechBridge.c */; };
 		E900D851A897712297B1B145 /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A5FE8836C20FEDCC41AE6D /* Studio.swift */; };
+		E9578E94D090668B2DD6629F /* Safety.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EDF2E5C3F3E8C26C6FD0C0E /* Safety.swift */; };
 		FF9288ABA9BF96D30F707015 /* llama.xcframework in Embed llama */ = {isa = PBXBuildFile; fileRef = 3B06ECF2522C24484400A98A /* llama.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -35,20 +44,40 @@
 			name = "Embed llama";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C39D35A19F7F7AE600D53E80 /* Embed Whisper */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				802F8022012B5BB776DBEAD5 /* whisper.xcframework in Embed Whisper */,
+			);
+			name = "Embed Whisper";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		06A5E83CDFD9FC8105EA8035 /* Eval.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Eval.swift; sourceTree = "<group>"; };
 		0FCB39EBB832BDFF966B18F6 /* sidekick.gguf */ = {isa = PBXFileReference; includeInIndex = 1; name = sidekick.gguf; path = Vendor/sidekick.gguf; sourceTree = "<group>"; };
 		168861D20ED39137B1C6BE98 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		1F66CBF90AF946FC4E194C88 /* Planner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Planner.swift; sourceTree = "<group>"; };
 		21A5FE8836C20FEDCC41AE6D /* Studio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
+		24C3C516A8AD7C2479882007 /* whisper.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = whisper.xcframework; path = Vendor/whisper.xcframework; sourceTree = "<group>"; };
 		2C60346C09E05100D85E80CC /* LocalModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalModel.swift; sourceTree = "<group>"; };
+		2F0928BF63652F1C4EF9E960 /* ggml-base.bin */ = {isa = PBXFileReference; includeInIndex = 1; name = "ggml-base.bin"; path = "Vendor/ggml-base.bin"; sourceTree = "<group>"; };
 		3B06ECF2522C24484400A98A /* llama.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = llama.xcframework; path = Vendor/llama.xcframework; sourceTree = "<group>"; };
+		3EDF2E5C3F3E8C26C6FD0C0E /* Safety.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Safety.swift; sourceTree = "<group>"; };
 		5247A55D1C1BB0ED645049FE /* Engine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Engine.swift; sourceTree = "<group>"; };
+		5D833C864CEDBC598D3DF029 /* Hearing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Hearing.swift; sourceTree = "<group>"; };
+		8983C32C464531BE6691A7EC /* Trail.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Trail.swift; sourceTree = "<group>"; };
 		9BA0E1DAD56534FA537CBC7C /* Policy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Policy.swift; sourceTree = "<group>"; };
 		9C56D1E7A42D21382E6963BF /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		9F313F1E0A7462F22E12B086 /* SpeechBridge.c */ = {isa = PBXFileReference; includeInIndex = 1; path = SpeechBridge.c; sourceTree = "<group>"; };
 		A3A463B14E913DA8A762F857 /* Sidekick.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sidekick.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B60D51D4636B27FFE19A67C2 /* Library.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		BBD9C779FF6DD71533FFC839 /* Fonts */ = {isa = PBXFileReference; includeInIndex = 1; path = Fonts; sourceTree = "<group>"; };
+		C0D1421DEDBF902E4AE5C326 /* SpeechBridge.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = SpeechBridge.h; sourceTree = "<group>"; };
 		C606C1DF3E91BD5B1588FAA8 /* Voice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		CC56D1E7A42D21382E6963BF /* Talk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Talk.swift; sourceTree = "<group>"; };
 		E847436BC3F71BF9746FC59F /* Places.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Places.swift; sourceTree = "<group>"; };
@@ -61,6 +90,7 @@
 			files = (
 				1942CB53AEABA738155A841A /* Foundation.framework in Frameworks */,
 				92FDE9EA0CF767DB2CFCDC4E /* llama.xcframework in Frameworks */,
+				DE4B28F7656DB858BCB4AF91 /* whisper.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -100,6 +130,15 @@
 				E847436BC3F71BF9746FC59F /* Places.swift */,
 				0FCB39EBB832BDFF966B18F6 /* sidekick.gguf */,
 				3B06ECF2522C24484400A98A /* llama.xcframework */,
+				3EDF2E5C3F3E8C26C6FD0C0E /* Safety.swift */,
+				8983C32C464531BE6691A7EC /* Trail.swift */,
+				06A5E83CDFD9FC8105EA8035 /* Eval.swift */,
+				1F66CBF90AF946FC4E194C88 /* Planner.swift */,
+				5D833C864CEDBC598D3DF029 /* Hearing.swift */,
+				2F0928BF63652F1C4EF9E960 /* ggml-base.bin */,
+				24C3C516A8AD7C2479882007 /* whisper.xcframework */,
+				9F313F1E0A7462F22E12B086 /* SpeechBridge.c */,
+				C0D1421DEDBF902E4AE5C326 /* SpeechBridge.h */,
 			);
 			sourceTree = "<group>";
 		};
@@ -122,6 +161,7 @@
 				AA870F053EB12A9C87C0A167 /* Frameworks */,
 				1D01A2E8F6E1A0B3F23C0BAA /* Resources */,
 				283541AAF9C06E413B790A91 /* Embed llama */,
+				C39D35A19F7F7AE600D53E80 /* Embed Whisper */,
 			);
 			buildRules = (
 			);
@@ -168,6 +208,7 @@
 			files = (
 				2608D49482CFEC71DD7728AA /* Fonts in Resources */,
 				5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */,
+				7BC3FF9BF3C8BA7324B2EB3D /* ggml-base.bin in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -187,6 +228,12 @@
 				CB3CC7BE018AB889528A7781 /* LocalModel.swift in Sources */,
 				56D568CFB932B7CC3424DDA1 /* Policy.swift in Sources */,
 				964A7821E5C63BBC04D397DE /* Places.swift in Sources */,
+				E9578E94D090668B2DD6629F /* Safety.swift in Sources */,
+				35440B5F80DA5FAF4736691E /* Trail.swift in Sources */,
+				06118D2C184B2DF263D18112 /* Eval.swift in Sources */,
+				6641822B5FC3C728D3CED839 /* Planner.swift in Sources */,
+				6276519874FDCD0C3906F0C5 /* Hearing.swift in Sources */,
+				E66140708481DB1E0E00EBAB /* SpeechBridge.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -255,7 +302,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Read printed text on this device.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Add a location to the photo you choose to save on this phone.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Save local waypoints or download a nearby map when you enable safety maps.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Speak to Sidekick on this device.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe speech on this device only.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -264,6 +311,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = in.sidekick.voicehack;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = SpeechBridge.h;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -277,7 +325,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Read printed text on this device.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Add a location to the photo you choose to save on this phone.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Save local waypoints or download a nearby map when you enable safety maps.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Speak to Sidekick on this device.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe speech on this device only.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -286,6 +334,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = in.sidekick.voicehack;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = SpeechBridge.h;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;

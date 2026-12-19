@@ -3,12 +3,13 @@ import SwiftUI
 struct Library: View {
   @ObservedObject var a: Assistant
   @Binding var tab: Int
+  @AppStorage("useWhisper") private var useWhisper = false
   @State private var query = ""
   @State private var editing: Note?
   @State private var filter = 0
   @State private var clear = false
   @State private var forget = false
-  var cloud: Int { a.db.logs.filter { $0.route.hasPrefix("Open") }.count }
+  var cloud: Int { a.db.logs.filter { $0.isCloud }.count }
   var matching: [Note] {
     a.db.notes.reversed().filter {
       query.isEmpty || $0.text.localizedCaseInsensitiveContains(query)
@@ -110,7 +111,7 @@ struct Library: View {
       HStack {
         metric("Local", String(a.db.logs.count - cloud), .lime)
         metric("Cloud", String(cloud), .gold)
-        metric("Spent", "₹0", .paper)
+        metric("Est. cost", a.costLabel, .paper)
       }
       Text("Routing history").eyebrow()
       Picker("Filter", selection: $filter) {
@@ -119,11 +120,11 @@ struct Library: View {
         Text("Cloud").tag(2)
       }.pickerStyle(.segmented)
       let logs = a.db.logs.reversed().filter {
-        filter == 0 || $0.route.hasPrefix("Open") == (filter == 2)
+        filter == 0 || $0.isCloud == (filter == 2)
       }
       if logs.isEmpty { Text("No matching turns yet.").foregroundStyle(Color.muted).card() }
       ForEach(logs) { l in
-        let remote = l.route.hasPrefix("Open")
+        let remote = l.isCloud
         HStack {
           Image(systemName: remote ? "cloud" : "cpu").foregroundStyle(remote ? Color.gold : .lime)
           VStack(alignment: .leading) {
@@ -172,15 +173,21 @@ struct Library: View {
         Picker("Language", selection: $a.db.language) {
           ForEach(["English", "Hindi", "Hinglish"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented)
+        Toggle("Use Whisper for English", isOn: $useWhisper)
         Toggle("Speak replies", isOn: $a.db.speak)
         Divider()
         Toggle("Warm acknowledgments", isOn: $a.db.warm)
         Text(
-          "Offline speech requires a supported language on this device. Hinglish uses Hindi recognition."
+          "Hindi and Hinglish use multilingual Whisper offline. English uses on-device recognition with Whisper fallback."
         ).font(.footnote).foregroundStyle(Color.muted)
       }.card()
       Text("Privacy").eyebrow()
       VStack(alignment: .leading, spacing: 12) {
+        Toggle("Gemini planning", isOn: $a.plannerEnabled).disabled(Assistant.plannerURL == nil)
+        Text(
+          "Optional relay. Compare offline travel options using a fixed topic, never your words. Confirm each request."
+        ).font(.footnote).foregroundStyle(Color.muted)
+        Divider()
         Toggle("Automatic live weather", isOn: $a.automaticWeather)
         Text(
           "Skip the prompt for preset city coordinates only. No transcripts or photos are sent. Resets at launch."

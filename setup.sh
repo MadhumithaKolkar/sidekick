@@ -17,3 +17,12 @@ if [ ! -f Vendor/sidekick.gguf ]; then
  else curl -fL --retry 3 "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/$model" -o Vendor/sidekick.gguf; fi
 fi
 echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  Vendor/sidekick.gguf" | shasum -a 256 -c -
+whisper=build/vendor/whisper-b5907-xcframework.zip
+if [ ! -d Vendor/whisper.xcframework ]; then
+ [ -f "$whisper" ] || curl -fL --retry 3 https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-b5907-xcframework.zip -o "$whisper"
+ echo "2482ad38f3c8f25a0521d284c9ad3e5838aaa812f57c936f32624b9b7b1bc36c  $whisper" | shasum -a 256 -c -
+ unzip -qo "$whisper" -d build/vendor/whisper
+ cp -R build/vendor/whisper/build-apple/whisper.xcframework Vendor/
+fi
+[ -f Vendor/ggml-base.bin ] || curl -fL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin -o Vendor/ggml-base.bin
+echo "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  Vendor/ggml-base.bin" | shasum -a 256 -c -

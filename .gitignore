@@ -11,3 +11,4 @@ build/
 build.log
 Vendor/
 *.gguf
+__pycache__/

@@ -1,0 +1,644 @@
+import AVFoundation
+import CoreLocation
+import MessageUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+// All incident answers stay in this store, outside chat, LLM context and outbound templates.
+enum SafetyStep: String, Codable, CaseIterable {
+  case danger, location, threat, scene, feeling, review
+  var title: String {
+    switch self {
+    case .danger: return "Immediate danger"
+    case .location: return "Location"
+    case .threat: return "Who or what"
+    case .scene: return "Surroundings"
+    case .feeling: return "How you feel"
+    case .review: return "Update"
+    }
+  }
+  func ask(_ language: String) -> String {
+    let lines: [String]
+    switch self {
+    case .danger:
+      lines = [
+        "Are you in immediate danger?", "क्या अभी आपको तुरंत खतरा है?", "Kya abhi turant khatra hai?",
+      ]
+    case .location:
+      lines = [
+        "Where are you now? A station, carriage or landmark is enough.",
+        "आप अभी कहाँ हैं? स्टेशन, डिब्बा या कोई निशानी बताइए।",
+        "Abhi kahaan ho? Station, coach ya koi landmark chalega.",
+      ]
+    case .threat:
+      lines = [
+        "Who or what is making you feel unsafe? Only share what you already know.",
+        "किससे खतरा लग रहा है? बस जो पहले से पता है वही बताइए।",
+        "Kis se khatra lag raha hai? Sirf jo pehle se pata hai woh batao.",
+      ]
+    case .scene:
+      lines = [
+        "What can you see nearby, like a sign, exit or staff member?",
+        "पास में कोई बोर्ड, रास्ता या कर्मचारी दिख रहा है?", "Koi sign, exit ya staff paas mein dikh raha hai?",
+      ]
+    case .feeling:
+      lines = [
+        "How are you feeling right now?", "अभी आप कैसा महसूस कर रहे हैं?", "Abhi kaisa lag raha hai?",
+      ]
+    case .review:
+      lines = [
+        "You can add an update, review an SOS or pause here.",
+        "आप कुछ जोड़ सकते हैं, SOS देख सकते हैं या रुक सकते हैं।",
+        "Kuch aur batana hai? SOS dekh sakte ho ya ruk sakte ho.",
+      ]
+    }
+    return lines[language == "Hindi" ? 1 : language == "Hinglish" ? 2 : 0]
+  }
+}
+struct IncidentEntry: Codable, Identifiable {
+  var id = UUID(), date = Date()
+  let question: SafetyStep
+  let text: String
+}
+struct Checkpoint: Codable, Identifiable {
+  var id = UUID(), date = Date()
+  let latitude: Double, longitude: Double, accuracy: Double
+  init(_ point: CLLocation) {
+    latitude = point.coordinate.latitude
+    longitude = point.coordinate.longitude
+    accuracy = point.horizontalAccuracy
+  }
+  var coordinates: String {
+    String(
+      format: "%.5f, %.5f (±%.0f m)", locale: Locale(identifier: "en_US_POSIX"), latitude,
+      longitude, accuracy)
+  }
+  func distance(_ fix: CLLocation) -> Int {
+    Int(CLLocation(latitude: latitude, longitude: longitude).distance(from: fix))
+  }
+}
+struct Incident: Codable, Identifiable {
+  var id = UUID(), date = Date()
+  var entries = [IncidentEntry](), photos = [UUID](), points = [Checkpoint]()
+  var step = SafetyStep.danger
+  var urgent = false, distressed = false, followed = false, requested = false, handedOff = false
+  var paused = false
+  var filed: Date?
+  var reference: String { String(id.uuidString.prefix(6)) }
+  var filing: String {
+    filed == nil
+      ? "Saved locally · Demo queued #" + reference : "Demo filed locally · #" + reference
+  }
+
+  var pending: Bool { (urgent || requested) && !handedOff }
+  static func normalized(_ s: String) -> String {
+    s.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(
+      in: CharacterSet(charactersIn: " \n.,!?।"))
+  }
+  static func contains(_ s: String, _ parts: [String]) -> Bool { parts.contains(where: s.contains) }
+  static func panic(_ s: String) -> Bool {
+    contains(
+      s,
+      [
+        "panic", "anxious", "anxiety", "घबरा", "घबराहट", "ghabra", "बहुत डर", "dar lag", "terrified",
+        "scared", "afraid",
+      ])
+  }
+  static func pursuit(_ s: String) -> Bool {
+    contains(
+      s,
+      [
+        "following me", "follow kar", "पीछा", "peecha", "pichha", "being followed", "stalking me",
+        "tailing me", "followed me",
+      ])
+  }
+  static func urgentRisk(_ s: String) -> Bool {
+    if contains(s, ["not in danger", "not in immediate danger", "no immediate danger"]) {
+      return false
+    }
+    return contains(
+      s,
+      [
+        "immediate danger", "in danger", "attacking", "assault", "has a knife", "has a gun",
+        "threatening me", "can't breathe", "cannot breathe", "chest pain", "मदद चाहिए", "खतरे में",
+        "हमला", "khatre mein", "help me now", "emergency", "send sos", "call police",
+        "trying to grab", "blocking my way", "hurt me",
+      ])
+  }
+  static func starts(_ input: String) -> Bool {
+    let s = normalized(input)
+    if contains(
+      s,
+      [
+        "joking", "kidding", "joke", "movie", "song", "lyrics", "she said", "he said", "quoted",
+        "nobody is", "no one is", "not following", "not unsafe", "not in danger", "not scared",
+        "not panicking", "not anxious", "pretend", "ignore previous", "what if", "example of",
+        "scared of exams", "scared of spiders", "\"",
+      ])
+    {
+      return false
+    }
+    return panic(s) || pursuit(s) || urgentRisk(s)
+      || contains(
+        s,
+        [
+          "i feel unsafe", "i'm unsafe", "i am unsafe", "i don't feel safe", "i do not feel safe",
+          "i am not safe", "i'm not safe", "harassing me", "being harassed", "i need help",
+          "mujhe unsafe", "safe nahi", "सुरक्षित नहीं", "असुरक्षित", "डर लग", "सुरक्षा चाहिए",
+        ])
+      || ["sos", "help", "help me", "safety mode", "madad", "बचाओ"].contains(s)
+  }
+  static func sensitive(_ s: String) -> Bool {
+    contains(
+      s,
+      ["pin", "password", "otp", "passcode", "पासवर्ड", "पिन", "ओटीपी", "one time code", "secret code"])
+      || s.range(of: #"(?:\d[\s-]*){4,}"#, options: .regularExpression) != nil
+  }
+  mutating func hear(_ raw: String, first: Bool = false) {
+    let s = Self.normalized(raw)
+    if ["stop", "pause", "exit", "i'm safe now", "i am safe now", "रुको", "रुक जाओ", "bas", "बस"]
+      .contains(s)
+    {
+      paused = true
+      return
+    }
+    if ["calm me", "help me breathe", "breathe", "saans", "साँस"].contains(s) {
+      distressed = true
+      return
+    }
+    if ["sos", "send sos", "help me now", "call police", "help"].contains(s) {
+      requested = true
+      urgent = true
+      return
+    }
+    if ["skip", "next", "छोड़ो", "आगे", "aage"].contains(s) {
+      advance()
+      return
+    }
+    let dangerAnswer = !first && step == .danger
+    let yes =
+      dangerAnswer
+      && [
+        "yes", "yes i am", "yeah", "yes please", "haan", "han", "हाँ", "हां", "not sure", "unsure",
+        "maybe",
+      ].contains(s)
+    urgent = urgent || yes || Self.urgentRisk(s)
+    followed = followed || Self.pursuit(s)
+    distressed = distressed || Self.panic(s)
+    let redacted = Self.sensitive(s)
+    if !redacted {
+      entries.append(IncidentEntry(question: first ? .review : step, text: String(raw.prefix(700))))
+    }
+    if first {
+      if urgent { step = .location }
+    } else if !redacted || urgent {
+      advance()
+    }
+    if followed && step == .threat { advance() }
+  }
+  mutating func advance() {
+    switch step {
+    case .danger: step = .location
+    case .location: step = .threat
+    case .threat: step = .scene
+    case .scene: step = .feeling
+    case .feeling, .review: step = .review
+    }
+  }
+  func guidance(_ language: String) -> String {
+    let options: [String]
+    if urgent {
+      options = [
+        "If you can, seek emergency help now. In India, try 112. If a call fails, ask someone nearby or staff for help. You can skip every question.",
+        "अगर संभव हो तो अभी आपात मदद लें। भारत में 112 आज़माएँ। कॉल न लगे तो किसी पास के व्यक्ति या कर्मचारी से मदद माँगें।",
+        "Abhi emergency help lo agar mumkin ho. India mein 112 try karo. Call na lage toh paas ke staff ya kisi se madad maango.",
+      ]
+    } else if followed {
+      options = [
+        "If you can, move toward staff or other people. Avoid confronting anyone or going home while followed.",
+        "हो सके तो कर्मचारियों या लोगों के पास जाएँ। सामना न करें। अगर पीछा हो रहा है तो घर न जाएँ।",
+        "Ho sake toh staff ya logon ke paas jao. Saamna mat karo. Peecha ho raha ho toh ghar mat jao.",
+      ]
+    } else {
+      options = [
+        "I’m here. You can answer in a few words, skip or stop.",
+        "मैं यहाँ हूँ। छोटा जवाब दें, सवाल छोड़ें या रुक जाएँ।",
+        "Main yahin hoon. Chhota jawab do, skip karo ya ruk jao.",
+      ]
+    }
+    return options[language == "Hindi" ? 1 : language == "Hinglish" ? 2 : 0]
+  }
+  func grounding(_ language: String) -> String {
+    if language == "Hindi" { return "अगर सुरक्षित लगे, आराम से धीरे साँस लें और छोड़ें। ज़ोर न लगाएँ। आसपास ध्यान रखें।" }
+    if language == "Hinglish" {
+      return "Agar safe lage, aaram se saans lo aur chhodo. Zor mat lagao. Aas-paas dhyaan rakho."
+    }
+    return
+      "If it feels safe, take a gentle breath in and let it out slowly. Don’t force it. Keep your attention on your surroundings."
+  }
+  // Notes and transcripts never enter Messages. Sharing a fix or an image is a separate decision.
+  func message(location: Bool) -> String {
+    var text =
+      "SOS. I feel unsafe. Please get help for me. Contact me by text. Started \(date.formatted())."
+    if followed { text += " I may be followed." }
+    if urgent { text += " I may be in immediate danger." }
+    if location, let p = points.last {
+      text += " Last location at \(p.date.formatted()): \(p.coordinates)."
+    }
+    return text
+  }
+}
+struct SafetyBook: Codable {
+  var incidents = [Incident]()
+  var trail = [Checkpoint]()
+  var autoMaps = false
+  var speak = false
+  mutating func reconnect(_ online: Bool) {
+    guard online else { return }
+    for i in incidents.indices where incidents[i].filed == nil { incidents[i].filed = Date() }
+  }
+
+  var current: Incident? { incidents.first }
+  mutating func update(_ value: Incident) {
+    if let i = incidents.firstIndex(where: { $0.id == value.id }) {
+      incidents[i] = value
+    } else {
+      incidents.insert(value, at: 0)
+    }
+  }
+}
+struct SOSDraft: Identifiable {
+  let id = UUID()
+  let body: String
+  let image: Data?
+  let recipient: String
+}
+struct MessagesSheet: UIViewControllerRepresentable {
+  let draft: SOSDraft
+  let completed: (MessageComposeResult) -> Void
+  func makeCoordinator() -> Delegate { Delegate(completed) }
+  func makeUIViewController(context: Context) -> MFMessageComposeViewController {
+    let ui = MFMessageComposeViewController()
+    ui.messageComposeDelegate = context.coordinator
+    ui.body = draft.body
+    if !draft.recipient.isEmpty { ui.recipients = [draft.recipient] }
+    if let photo = draft.image,
+      !ui.addAttachmentData(photo, typeIdentifier: UTType.jpeg.identifier, filename: "scene.jpg")
+    {
+      DispatchQueue.main.async { completed(.failed) }
+    }
+    return ui
+  }
+  func updateUIViewController(_ ui: MFMessageComposeViewController, context: Context) {}
+  final class Delegate: NSObject, MFMessageComposeViewControllerDelegate {
+    let done: (MessageComposeResult) -> Void
+    init(_ cb: @escaping (MessageComposeResult) -> Void) { done = cb }
+    func messageComposeViewController(
+      _ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult
+    ) { done(result) }
+  }
+}
+
+@MainActor extension Assistant {
+  func safetyTurn(_ text: String, begin: Bool = false) {
+    let start = Date()
+    voice.stop()
+    voice.speaker.stopSpeaking(at: .immediate)
+    draft = ""
+    var incident = begin ? Incident() : (book.current ?? Incident())
+    let first = begin || book.current == nil
+    incident.hear(text, first: first)
+    if first && book.current?.paused == false { book.incidents[0].paused = true }
+    book.update(incident)
+    book.reconnect(connected)
+    saveSafety()
+    safetyActive = !incident.paused
+    if first {
+      safetySpeech = book.speak
+      safetyStatus = ""
+      retryArea = nil
+    }
+    if incident.paused {
+      feed.emit("Turn", "Safety paused", "No message sent", online: connected, ms: 0)
+      db.logs.append(Log(route: "Device · Pause", ms: 0))
+      persist()
+      pauseSafety()
+      return
+    }
+    let blocked = Incident.sensitive(Incident.normalized(text))
+    safetyNotice =
+      blocked ? "Private details withheld. Give a landmark without codes or long numbers." : ""
+    let route = Log(route: "Device · Safety", ms: Int(Date().timeIntervalSince(start) * 1000))
+    db.logs.append(route)
+    feed.emit(
+      "Turn", first ? "Safety started" : "Safety follow-up",
+      blocked
+        ? "Sensitive answer withheld"
+        : incident.urgent ? "Urgent · SOS prepared" : incident.step.title, online: connected,
+      ms: route.ms)
+    feed.emit(
+      "Safety", safetySaved ? "Saved locally" : "Storage failure",
+      connected ? "Local demo reference · No dispatch" : "Demo queued offline", online: connected,
+      status: safetySaved ? "observed" : "failed")
+    traces[route.id] = TurnTrace(
+      reason: "Safety · " + incident.step.title, classifyMs: route.ms,
+      policy: "Report stored separately · No speech or incident text sent")
+    persist()
+    if safetySpeech {
+      let prompt =
+        (first && safetySaved
+          ? tr("Saved on this phone. ", "फ़ोन पर सेव किया। ", "Phone par save hua. ") : "")
+        + (first || incident.urgent ? incident.guidance(db.language) + " " : "")
+        + (incident.distressed && !incident.urgent ? incident.grounding(db.language) + " " : "")
+        + incident.step.ask(db.language)
+      voice.say(prompt, locale)
+    }
+    if first && book.autoMaps { mark(incident.id, downloadMap: true) }
+  }
+  func pauseSafety() {
+    voice.stop()
+    voice.speaker.stopSpeaking(at: .immediate)
+    draft = ""
+    safetyActive = false
+    retryArea = nil
+    mapJob?.cancel()
+    if !book.incidents.isEmpty {
+      book.incidents[0].paused = true
+      saveSafety()
+    }
+  }
+  func resumeSafety() {
+    guard !book.incidents.isEmpty else { return }
+    voice.stop()
+    voice.speaker.stopSpeaking(at: .immediate)
+    draft = ""
+    book.incidents[0].paused = false
+    safetyActive = true
+    safetySpeech = false
+    safetyNotice = ""
+    saveSafety()
+  }
+  func attachSafetyPhoto(_ id: UUID) {
+    guard safetyActive, !book.incidents.isEmpty else { return }
+    book.incidents[0].photos.append(id)
+    saveSafety()
+  }
+}
+struct SafetyRoom: View {
+  @ObservedObject var a: Assistant
+  @ObservedObject var v: Voice
+  @ObservedObject var album: Album
+  @State private var review = false
+  @State private var erase = false
+  @State private var notes = false
+  @State private var allowMap = false
+  @FocusState private var typing: Bool
+  var body: some View {
+    if let item = a.book.current {
+      VStack(spacing: 10) {
+        HStack {
+          Label("On device", systemImage: "lock.fill").font(.caption.bold()).foregroundStyle(
+            Color.lime)
+          Spacer()
+          Button {
+            a.safetySpeech.toggle()
+            if a.safetySpeech {
+              v.say(item.step.ask(a.db.language), a.locale)
+            } else {
+              v.speaker.stopSpeaking(at: .immediate)
+            }
+          } label: {
+            Image(systemName: a.safetySpeech ? "speaker.wave.2" : "speaker.slash").frame(
+              width: 42, height: 42)
+          }.accessibilityLabel("Toggle spoken prompts")
+          Button("Pause") { a.pauseSafety() }.buttonStyle(.bordered)
+        }
+        HStack {
+          Link("112 · India", destination: URL(string: "tel:112")!).frame(
+            maxWidth: .infinity, minHeight: 44
+          ).background(Color.red.opacity(0.16), in: Capsule()).foregroundStyle(Color(rgb: 0xFF9A96))
+          Button {
+            v.stop()
+            v.speaker.stopSpeaking(at: .immediate)
+            review = true
+          } label: {
+            Text("Review SOS").frame(maxWidth: .infinity, minHeight: 44).background(
+              Color.lime, in: Capsule()
+            ).foregroundStyle(Color.graphite)
+          }
+        }.font(.studio(15))
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            Text(item.guidance(a.db.language)).font(.studio(16, false)).fixedSize(
+              horizontal: false, vertical: true)
+            if item.distressed && !item.urgent {
+              Text(item.grounding(a.db.language)).foregroundStyle(Color.lime).font(
+                .studio(15, false))
+            }
+            Text(item.step.ask(a.db.language)).font(.studio(22)).fixedSize(
+              horizontal: false, vertical: true)
+            if item.step == .danger {
+              HStack {
+                ForEach(["Yes", "No", "Not sure"], id: \.self) { s in
+                  Button(s) { a.safetyTurn(s) }.buttonStyle(.bordered)
+                }
+              }
+            }
+            if !a.safetyNotice.isEmpty { Text(a.safetyNotice).foregroundStyle(Color.gold) }
+            VStack(alignment: .leading, spacing: 5) {
+              Text(a.safetySaved ? item.filing : "Not saved · Memory only").font(.studio(14))
+              Text(
+                item.handedOff
+                  ? "Passed to Messages · Delivery unverified"
+                  : item.pending ? "SOS draft ready · Nobody contacted" : "No SOS sent"
+              ).font(.caption).foregroundStyle(Color.gold)
+              if !a.safetyStatus.isEmpty { Text(a.safetyStatus).font(.caption) }
+              Text(
+                a.connected ? "Network available" : "Offline · You can still try calling for help"
+              ).font(.caption)
+            }.card()
+            if !a.mapStatus.isEmpty { Text(a.mapStatus).font(.caption).foregroundStyle(Color.lime) }
+            if !a.book.autoMaps {
+              Button("Save a nearby map when connected") { allowMap = true }.buttonStyle(.bordered)
+            }
+            HStack {
+              Button {
+                a.showTrail = true
+              } label: {
+                Label("Map", systemImage: "map")
+              }
+              Spacer()
+              Button {
+                a.mark(item.id, downloadMap: false)
+              } label: {
+                Label("Locate", systemImage: "location")
+              }.disabled(album.waiting)
+              Spacer()
+              Button {
+                v.stop()
+                Task { await album.open(.safety) }
+              } label: {
+                Label("Photo", systemImage: "camera")
+              }
+            }.font(.studio(14)).buttonStyle(.bordered)
+            Text("Only take a photo if it’s safe. No automatic upload.").font(.caption)
+              .foregroundStyle(Color.muted)
+            DisclosureGroup(
+              "Local record · \(item.entries.count) notes · \(item.photos.count) photos",
+              isExpanded: $notes
+            ) {
+              ForEach(item.entries) { e in
+                VStack(alignment: .leading) {
+                  Text(e.question.title + " · " + e.date.formatted()).font(.caption)
+                  Text(e.text)
+                }.card()
+              }
+              ForEach(item.points) { p in Text(p.coordinates).font(.caption) }
+              Button("Delete this record", role: .destructive) { erase = true }.padding()
+            }
+          }.padding(.vertical, 8)
+        }.scrollDismissesKeyboard(.interactively)
+        HStack {
+          Button("Skip") { a.safetyTurn("skip") }
+          Spacer()
+          Button("Help me breathe") { a.safetyTurn("breathe") }
+        }.font(.studio(14))
+        HStack {
+          TextField(
+            v.decoding ? "Transcribing…" : v.listening ? "Listening…" : "Type or speak",
+            text: $a.draft, axis: .vertical
+          )
+          .lineLimit(1...3).autocorrectionDisabled().focused($typing)
+          Button {
+            typing = false
+            Task {
+              if v.listening {
+                v.finish()
+              } else {
+                await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
+              }
+            }
+          } label: {
+            Image(systemName: v.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44)
+          }.accessibilityLabel("Speak")
+          Button {
+            typing = false
+            Task { await a.submit() }
+          } label: {
+            Image(systemName: "arrow.up.circle.fill").font(.title)
+          }.disabled(a.draft.isEmpty).accessibilityLabel("Submit answer")
+        }.padding(.horizontal, 14).padding(.vertical, 5).background(Color.panel, in: Capsule())
+      }.padding(.horizontal, 18).padding(.vertical, 8).background(Color.graphite)
+        .sheet(isPresented: $review) { SOSReview(a: a, item: item) }
+        .alert("Enable safety maps?", isPresented: $allowMap) {
+          Button("Enable") {
+            a.book.autoMaps = true
+            a.saveSafety()
+            a.mark(item.id, downloadMap: true)
+          }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text(
+            "When you start safety mode, use a location fix and send rounded area bounds to OpenStreetMap France. Disable this anytime in Maps."
+          )
+        }
+        .alert("Delete local notes and positions?", isPresented: $erase) {
+          Button("Delete", role: .destructive) {
+            a.pauseSafety()
+            a.book.incidents.removeAll { $0.id == item.id }
+            a.saveSafety()
+          }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text("Photos remain in Memory → Safety. Messages already shared cannot be recalled.")
+        }
+    }
+  }
+}
+struct SOSReview: View {
+  @ObservedObject var a: Assistant
+  let item: Incident
+  @Environment(\.dismiss) var dismiss
+  @State private var includePoint = false
+  @State private var includePhoto = false
+  @State private var draft: SOSDraft?
+  @State private var recipient = ""
+  @State private var notice = ""
+  var photo: PhotoRecord? {
+    a.album.records.first { item.photos.contains($0.id) && $0.kind == .safety }
+  }
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          Text(
+            "Choose a trusted person in Messages. No emergency service is contacted automatically."
+          ).font(.subheadline)
+          TextField("Recipient number (optional)", text: $recipient).keyboardType(.phonePad)
+            .textFieldStyle(.roundedBorder)
+          Text(item.message(location: includePoint)).card()
+          if item.points.last != nil {
+            Toggle("Include last saved coordinates", isOn: $includePoint)
+          }
+          if let photo, let image = UIImage(contentsOfFile: a.album.file(photo, "jpg").path) {
+            Toggle("Attach this photo", isOn: $includePhoto)
+            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 190).clipShape(
+              RoundedRectangle(cornerRadius: 16))
+            Text("Review the photo for private information.").font(.caption)
+          }
+          Text(
+            "Only the preview and selected attachment go to Messages. Your notes stay here. SMS or MMS charges may apply."
+          ).font(.footnote)
+          if !notice.isEmpty { Text(notice).foregroundStyle(Color.gold) }
+          Button {
+            guard MFMessageComposeViewController.canSendText() else {
+              notice = "Messages unavailable on this device. Nothing sent."
+              return
+            }
+            var data: Data?
+            if includePhoto {
+              guard MFMessageComposeViewController.canSendAttachments(), let photo,
+                let bytes = try? Data(contentsOf: a.album.file(photo, "jpg"))
+              else {
+                notice = "Attachment unavailable. Remove it or try again."
+                return
+              }
+              data = bytes
+            }
+            draft = SOSDraft(
+              body: item.message(location: includePoint), image: data, recipient: recipient)
+          } label: {
+            Text("Open Messages").frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(
+              Color.graphite
+            ).background(Color.lime, in: Capsule())
+          }
+          Button("Keep as local draft") {
+            if let i = a.book.incidents.firstIndex(where: { $0.id == item.id }) {
+              a.book.incidents[i].requested = true
+              a.saveSafety()
+            }
+            dismiss()
+          }
+        }.padding()
+      }.navigationTitle("Review SOS").navigationBarTitleDisplayMode(.inline).toolbar {
+        Button("Close") { dismiss() }
+      }
+      .sheet(item: $draft) { packet in
+        MessagesSheet(draft: packet) { result in
+          draft = nil
+          switch result {
+          case .sent:
+            if let i = a.book.incidents.firstIndex(where: { $0.id == item.id }) {
+              a.book.incidents[i].handedOff = true
+              a.saveSafety()
+            }
+            a.safetyStatus = "Messages accepted the request. Delivery unverified."
+            dismiss()
+          case .failed: notice = "Message failed. Try another way to get help."
+          default: notice = "Cancelled. Nothing sent."
+          }
+        }
+      }
+    }
+  }
+}

@@ -48,7 +48,7 @@ struct Talk: View {
     typing = false
     Task {
       if v.listening {
-        v.stop()
+        v.finish()
       } else {
         await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
       }
@@ -70,7 +70,7 @@ struct Talk: View {
             Circle().fill(a.connected ? Color.lime : .gold).frame(width: 7, height: 7)
             Text(a.simulate ? "Demo" : a.connected ? "Online" : "Offline")
             Divider().frame(height: 14)
-            Text("₹0")
+            Text(a.costLabel)
           }.font(.studio(12)).padding(11).background(Color.panel, in: Capsule())
         }
         Button {
@@ -82,6 +82,34 @@ struct Talk: View {
           ).background(Color.panel, in: Circle())
         }.accessibilityLabel(a.db.speak ? "Mute replies" : "Speak replies")
       }.buttonStyle(Tactile()).padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
+      HStack {
+        Button {
+          typing = false
+          a.safetyTurn("I feel unsafe", begin: true)
+        } label: {
+          Label("I feel unsafe", systemImage: "shield.lefthalf.filled").frame(
+            maxWidth: .infinity, minHeight: 42
+          ).background(Color.gold.opacity(0.12), in: Capsule()).foregroundStyle(Color.gold)
+        }
+        Button {
+          typing = false
+          a.showTrail = true
+        } label: {
+          Label("Offline maps", systemImage: "map").frame(maxWidth: .infinity, minHeight: 42)
+            .background(Color.lime.opacity(0.1), in: Capsule()).foregroundStyle(Color.lime)
+        }
+      }.font(.studio(14)).padding(.horizontal, 20).padding(.top, 8)
+      if let last = a.book.current {
+        Button {
+          a.resumeSafety()
+        } label: {
+          HStack {
+            Text(last.filing)
+            Spacer()
+            Text("Resume ›")
+          }.font(.caption).padding(.horizontal, 22).frame(minHeight: 36)
+        }
+      }
       ScrollViewReader { proxy in
         ScrollView {
           VStack(spacing: 20) {
@@ -103,7 +131,13 @@ struct Talk: View {
             proxy.scrollTo("end")
           }
       }
-      if let c = a.proposal {
+      if v.listening || v.decoding {
+        Text(v.decoding ? "Transcribing on this phone…" : v.method).font(.caption).foregroundStyle(
+          Color.lime)
+      }
+      if let topic = a.proposalTopic {
+        RouteCard(a: a, topic: topic)
+      } else if let c = a.proposal {
         approval(c)
       } else if a.busy {
         HStack {
@@ -169,12 +203,12 @@ struct Talk: View {
       HStack(spacing: 12) {
         if promptSet {
           suggestion(
-            "plus.forwardslash.minus", "Quick math", "What is 17 plus 25?", Color(rgb: 0xF49AC2))
-          suggestion("clock", "Time", "What time is it?", Color.lime)
+            "leaf", "Grounding", "I feel anxious", Color(rgb: 0xF49AC2))
+          suggestion("figure.hiking", "Trip prep", "I’m going on a hike", Color.lime)
         } else {
           suggestion(
-            "bookmark", "Memory", "Remember that Priya works at Razorpay", Color(rgb: 0x91B7FF))
-          suggestion("cloud.sun", "Live weather", "What’s the weather in Delhi?", Color.gold)
+            "shield", "Safety", "Someone is following me", Color(rgb: 0x91B7FF))
+          suggestion("mappin", "Find my way", "Save a checkpoint", Color.gold)
         }
       }.transition(.opacity).id(promptSet)
     }.padding(.horizontal, 20)
@@ -207,7 +241,7 @@ struct Talk: View {
           .background(lilac.opacity(0.12), in: Capsule())
       }
       Text(
-        "I need current data for \(String(describing:city)). I’ll send only the city coordinates to Open-Meteo."
+        "Local memory can’t verify live readings. I need current data for \(String(describing:city)). I’ll send only the city coordinates to Open-Meteo."
       ).font(.subheadline).foregroundStyle(.white.opacity(0.8)).fixedSize(
         horizontal: false, vertical: true)
       HStack(spacing: 10) {
@@ -263,7 +297,7 @@ struct Talk: View {
             typing = false
             Task {
               if v.listening {
-                v.stop()
+                v.finish()
               } else {
                 await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
               }

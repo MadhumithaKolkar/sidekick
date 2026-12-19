@@ -1,0 +1,90 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let runs=[],active=null,base=null,view='trace',filter='All',selected=null,follow=false,prev='',jump=false;
+const checks=r=>r.filter(x=>x.kind==='Check');
+const passes=r=>checks(r).filter(x=>x.status==='passed').length;
+const turns=r=>r.filter(x=>x.kind==='Turn');
+const cloud=r=>r.filter(x=>x.route==='Cloud');
+const date=r=>new Date(r[0].time*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const name=r=>r[0].suite;
+const id=r=>r[0].run;
+const current=()=>runs.find(r=>id(r)===active);
+const cost=r=>'₹'+(r.reduce((s,t)=>s+t.costPaise,0)/100).toFixed(3);
+const latency=l=>l==null?'—':l+' ms';
+const p95=r=>{let ms=turns(r).filter(t=>t.route==='Device' && t.ms!=null && t.action!=='Safety paused').map(t=>t.ms).sort((a,b)=>a-b);return ms[Math.ceil(.95*ms.length)-1]};
+const metric=(key,value,caption)=>'<article><div class="small">'+esc(key)+'</div><strong>'+esc(value)+'</strong><div class="sub">'+esc(caption)+'</div></article>';
+const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>':'<div class="empty">No matching events in this run.</div>';
+const pill=(s,type='')=>'<span class="pill '+type+'">'+esc(s)+'</span>';
+const status=t=>pill(t,t==='passed'?'good':t==='failed'?'bad':'');
+const label=r=>esc(name(r))+' · '+esc(date(r));
+function show(){
+ const r=current();if(!r)return;
+ $('live').classList.toggle('active',follow);
+ $('runs').innerHTML=runs.map(t=>'<button data-id="'+esc(id(t))+'" class="'+(t===r?'active':'')+'">'+esc(name(t))+'<small>'+esc(date(t))+' · '+(checks(t).length?passes(t)+'/'+checks(t).length:turns(t).length+' turns')+'</small></button>').join('');
+ $('title').textContent=name(r)==='Live'?'Live conversation':name(r);
+ $('meta').textContent='Run '+active.slice(0,7)+'   /   '+date(r);
+ let tests=checks(r),calls=cloud(r),timeline=r.filter(t=>['Map','Turn'].includes(t.kind));
+ let done=r.some(t=>t.action==='Complete');
+ $('metrics').innerHTML=(tests.length?metric('Checks passed',passes(r)+' / '+tests.length,done?'Completed test run':'Running assertions'):metric('Turns',turns(r).length,'Observed · unscored'))+
+ metric('On device',turns(r).filter(t=>t.route==='Device').length+' / '+turns(r).length,'Conversation turns')+
+ metric('Local p95',latency(p95(r)),'Timed turns · excludes speech')+
+ metric('Est. cost',cost(r),calls.length+' cloud call'+(calls.length===1?'':'s')+' · ₹1 target');
+ const max=Math.max(1,...timeline.map(t=>t.ms||0));
+ $('timeline').innerHTML='<div class="line"><h2>Turn timeline</h2><div class="legend"><i></i>Device<i style="background:var(--amber)"></i>Cloud<i style="background:var(--blue)"></i>Safety</div></div><div id="bars">'+timeline.map((t,i)=>{
+ const color=t.route==='Cloud'?'amber':t.action.startsWith('Safety')?'blue':'lime';
+ return '<button data-step="'+t.step+'" class="'+(selected===t.step?'chosen':'')+'" title="'+esc(t.action)+' · '+latency(t.ms)+'"><b style="height:'+(9+35*Math.sqrt((t.ms||0)/max))+'px;background:var(--'+color+')"></b>'+(t.kind==='Map'?'Map':turns(r).indexOf(t)+1)+'</button>'
+ }).join('')+'</div><div class="sub">'+(timeline.length?'Select a bar to inspect its event. Height scales with the square root of processing time.':'Start a conversation in Sidekick to see the first turn.')+'</div>';
+ document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',b.dataset.tab===view));
+ if(view==='trace'){
+ const list=r.filter(t=>!['Check','Run'].includes(t.kind)).filter(t=>filter==='All'||(filter==='Routes'?['Route','Policy'].includes(t.kind):filter==='Safety'?t.kind==='Safety'||t.action.startsWith('Safety'):filter==='Memory'?/memory|private|recall/i.test(t.action):filter==='Cloud'?t.route==='Cloud':filter==='Offline'?!t.online:t.kind==='Speech'));
+ $('pane').innerHTML='<div class="line"><div class="filter">'+['All','Routes','Memory','Safety','Cloud','Offline','Speech'].map(f=>'<button data-filter="'+f+'" class="'+(filter===f?'selected':'')+'">'+f+'</button>').join('')+'</div><span class="sub">'+list.length+' events · newest first</span></div>'+table(['Event','Decision','Signal','Route','Reason','Time'],list.reverse().map(t=>'<tr id="step'+t.step+'" class="'+(selected===t.step?'focus':'')+'"><td>'+esc(t.kind)+' <span class="sub">#'+t.step+'</span></td><td>'+esc(t.action)+'</td><td>'+pill(t.online?'Online':'Offline',t.online?'':'warn')+'</td><td>'+pill(t.route,t.route==='Cloud'?'warn':'good')+'</td><td>'+esc(t.reason)+(t.status==='failed'?' '+status('failed'):'')+'</td><td>'+latency(t.ms)+'</td></tr>'));
+ }else if(view==='checks'){
+ $('pane').innerHTML=tests.length?table(['Test case','What was verified','Result'],tests.map(t=>'<tr><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td><td>'+status(t.status)+'</td></tr>')):'<div class="empty">Live conversations are unscored. Run an offline suite to verify behavior.</div>';
+ }else{
+ const others=runs.filter(t=>id(t)!==active && name(t)===name(r) && t.some(e=>e.action==='Complete'));
+ const b=others.find(t=>id(t)===base)||others.find(t=>t[0].time<r[0].time)||others[0];
+ if(!b||!tests.length){$('pane').innerHTML='<div class="empty">Select two completed runs of the same suite. Run it again to create a baseline.</div>';return}
+ const fields=[['Local p95',latency(p95(b)),latency(p95(r))],['Cloud requests',cloud(b).length,calls.length],['Est. cost',cost(b),cost(r)]];
+ const old=new Map(checks(b).map(t=>[t.action,t.status])),now=new Map(tests.map(t=>[t.action,t.status]));
+ let changed=0;
+ const rows=[...new Set([...old.keys(),...now.keys()])].map(k=>{const before=old.get(k),after=now.get(k);let delta=before===after?'Unchanged':!before?'New':!after?'Missing':after==='failed'?'Regressed':'Recovered';if(delta==='Regressed'||delta==='Missing')changed++;return '<tr><td>'+esc(k)+'</td><td>'+status(before||'—')+'</td><td>'+status(after||'—')+'</td><td class="'+(delta==='Regressed'||delta==='Missing'?'bad':'')+'">'+delta+'</td></tr>'});
+ $('pane').innerHTML='<div class="line"><h2>'+changed+' regressed or missing</h2><label>Baseline &nbsp;<select id="base">'+others.map(t=>'<option value="'+esc(id(t))+'" '+(t===b?'selected':'')+'>'+label(t)+'</option>').join('')+'</select></label></div>'+table(['Metric','Baseline','Selected','Change'],fields.map(f=>'<tr><td>'+f[0]+'</td><td>'+f[1]+'</td><td>'+f[2]+'</td><td>'+(f[1]===f[2]?'Unchanged':'Changed')+'</td></tr>').concat(rows));
+ $('base').onchange=e=>{base=e.target.value;show()};
+ }
+}
+function select(run){active=run;selected=base=null;filter='All';view='trace';show()}
+document.onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const d=b.dataset;
+ if(d.id){follow=false;select(d.id)}
+ if(d.tab){view=d.tab;show()}
+ if(d.filter){filter=d.filter;selected=null;show()}
+ if(d.step){selected=Number(d.step);filter='All';view='trace';show();$('step'+selected)?.scrollIntoView({block:'center',behavior:'smooth'})}
+};
+$('live').onclick=()=>{follow=true;const r=runs.find(t=>name(t)==='Live');if(r)select(id(r));else $('notice').textContent='Launch Sidekick in the simulator to start a live session.'};
+$('export').onclick=()=>{if(!current())return;let a=document.createElement('a');a.download='sidekick-'+active.slice(0,7)+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(current(),null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+async function run(mode){
+ try{let res=await fetch('/run/'+mode,{method:'POST',headers:{'X-Sidekick':'eval'}});if(!res.ok)throw Error();follow=false;jump=true;$('notice').textContent='Queued. Keep the debug simulator open outside safety mode.'}
+ catch{$('notice').textContent='Could not queue this run. Check the simulator and pending tests.'}
+}
+$('audio').onclick=()=>run('audio');$('offline').onclick=()=>run('offline');$('map').onclick=()=>run('map');
+async function poll(){
+ try{
+ const res=await fetch('/events');if(!res.ok)throw Error();const raw=await res.text();
+ $('connection').textContent='●  Local trace reader · connected';
+ if(raw!==prev){
+ prev=raw;const obj=JSON.parse(raw);let grouped=new Map();
+ for(const e of obj.events){if(!grouped.has(e.run))grouped.set(e.run,[]);grouped.get(e.run).push(e)}
+ runs=[...grouped.values()].sort((a,b)=>b[0].time-a[0].time);
+ $('actions').hidden=obj.readOnly;
+ if(jump&&!obj.queued&&runs[0]&&name(runs[0])!=='Live'){select(id(runs[0]));jump=false;view='checks';$('notice').textContent=''}
+ if(follow)active=runs.find(t=>name(t)==='Live')?.[0].run;
+ if(!current())active=(runs.find(t=>checks(t).length)||runs[0])?.[0].run;
+ if(!runs.length){$('title').textContent='Launch Sidekick';$('notice').textContent='Waiting for the simulator to produce events.'}
+ else show()
+ }
+ }catch{$('connection').textContent='Local reader disconnected';prev=''}
+ setTimeout(poll,350)
+}
+poll();
