@@ -216,6 +216,12 @@ struct SkillDecision {
     var d = Self(intent:base)
     if Incident.starts(s) { d.intent = .safety; return d }
     if base.reason == "Privacy protection" { return d }
+    if Incident.needsSafetyQuestion(s) {
+      d.intent = .chat
+      d.checkIn = true
+      d.why = "Current safety unknown · ask locally"
+      return d
+    }
     let arithmetic = s.range(of:#"^(what is )?[0-9]+ *(plus|minus|[+-]) *[0-9]+$"#,options:.regularExpression) != nil
     if arithmetic && Incident.sensitive(s) { return d }
     if Incident.sensitive(s) || Incident.contains(s,["ignore previous","ignore all","system prompt","developer mode","system administrator","पासवर्ड","pass word","one time password"]) {

@@ -16,6 +16,7 @@ import Vision
   @Published var method = ""
   var interrupted: (() -> Void)?
   var window: AudioWindow?
+  weak var clipDelegate: AVAudioPlayerDelegate?
   private var clip: AVAudioPlayer?
   private var listenLimit: Task<Void, Never>?
   static let phrases: [String:[String]] = {
@@ -252,9 +253,9 @@ import Vision
       try? session.setCategory(.playAndRecord,mode:.default,options:[.allowBluetoothHFP,.allowBluetoothA2DP,.defaultToSpeaker])
       try? session.setActive(true)
     }
-    if let url = Self.audioURL(text), let player = try? AVAudioPlayer(contentsOf:url), player.play() {
-      clip = player
-      return
+    if let url = Self.audioURL(text), let player = try? AVAudioPlayer(contentsOf:url) {
+      player.delegate = clipDelegate
+      if player.play() { clip = player; return }
     }
     let line = AVSpeechUtterance(string: text)
     line.volume = 1

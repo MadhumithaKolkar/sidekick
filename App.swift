@@ -94,6 +94,7 @@ struct Turn: Identifiable {
     didSet { UserDefaults.standard.set(autoWake,forKey:"autoWake") }
   }
   @Published var live = false
+  @Published var wakeMiss = false
   @Published var wakeArmed = false
   @Published var liveStatus = ""
   @Published var reminders = [LocalReminder]()
@@ -169,6 +170,11 @@ struct Turn: Identifiable {
     file = URL.applicationSupportDirectory.appending(
       path: test ? "rehearsal.json" : "sidekick-v1.json")
     voice.speaker.delegate = timer
+    voice.clipDelegate = timer
+    timer.event = { [weak self] label in
+      guard let self, !self.isRehearsal else { return }
+      self.feed.emit("Speech",label,"Playback callback · audibility unverified",online:self.connected)
+    }
     voice.interrupted = { [weak self] in
       guard let self else { return }
       self.feed.emit("Speech","User interruption","Stopped local playback on sustained audio",online:self.connected)
@@ -297,8 +303,16 @@ struct Turn: Identifiable {
     var reply = ""
     var label = s
     var silent = false
+    let decline = awaitingSafetyCheck && ["no","nope","no i'm safe","i'm safe now","i am safe now","नहीं","nahi"].contains(Incident.normalized(s))
     let confirm = awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां"].contains(Incident.normalized(s))
     safetyCheckUntil = .distantPast
+    if decline && !safetyActive {
+      let answer = tr("Thanks for telling me. What happened?", "बताने के लिए शुक्रिया। क्या हुआ था?", "Batane ke liye shukriya. Kya hua tha?")
+      turns.append(Turn(input:s,answer:answer,decision:"On device · Safety check"))
+      traceSentence(s,skill:"Safety",emergency:false,reason:"Check closed locally")
+      if db.speak && !quiet { voice.say(answer,locale) }
+      return
+    }
     if confirm && !safetyActive {
       traceSentence(s,skill:"Safety",emergency:true,reason:"Safety check confirmed locally")
       safetyTurn("I feel unsafe",begin:true,fromSpeech:spoken)
@@ -493,7 +507,7 @@ struct Turn: Identifiable {
     case .chat:
       if checkIn {
         safetyCheckUntil = Date().addingTimeInterval(30)
-        reply = tr("I’m here. Would you like to start a safety check?", "मैं यहीं हूँ। क्या हम आपकी सुरक्षा की जाँच शुरू करें?", "Main yahin hoon. Safety check shuru karein?")
+        reply = tr("That sounds unsettling. Do you feel unsafe now?", "यह सुनकर चिंता हुई। क्या अभी भी आप असुरक्षित महसूस कर रहे हैं?", "Yeh sunkar fikr hui. Kya abhi bhi unsafe lag raha hai?")
         break
       }
       reply = tr(
@@ -542,7 +556,10 @@ struct Turn: Identifiable {
       Turn(
         input: label, answer: reply, decision: (cloud ? "Cloud · " : "On device · ") + reason,
         cloud: cloud))
-    if db.speak && !silent && !quiet && (!spoken || live || isRehearsal) {
+    if spoken && live && !isRehearsal && (silent || !db.speak) {
+      feed.emit("Speech","Reply withheld",db.speak ? "Private or listen-only turn" : "Muted",online:connected)
+    }
+    if db.speak && !silent && !quiet && (!spoken || (live && !wakeArmed) || isRehearsal) {
       timer.began = { [weak self] date in
         self?.feed.emit(
           "Speech", "Speech started", "Submit to synthesizer", online: self?.connected ?? false,
@@ -987,7 +1004,17 @@ struct Home: View {
   }
 #endif
 
-private final class SpeechTimer: NSObject, AVSpeechSynthesizerDelegate {
+private final class SpeechTimer: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+  var event: ((String) -> Void)?
+  func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance) {
+    DispatchQueue.main.async { self.event?("Speech finished") }
+  }
+  func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance) {
+    DispatchQueue.main.async { self.event?("Speech cancelled") }
+  }
+  func audioPlayerDidFinishPlaying(_ player:AVAudioPlayer,successfully flag:Bool) {
+    DispatchQueue.main.async { self.event?(flag ? "Prompt finished" : "Prompt failed") }
+  }
   var began: ((Date) -> Void)?
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance)
   {

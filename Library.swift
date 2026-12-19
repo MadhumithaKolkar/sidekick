@@ -175,7 +175,7 @@ struct Library: View {
         Toggle("Listen for Hey Sidekick",isOn:$a.autoWake).onChange(of:a.autoWake) {
           if a.autoWake { a.armAutomatically() } else { a.stopLive() }
         }
-        Text("Starts when Sidekick opens. Audio is processed locally, including during an active background audio session. Pause in Talk to stop the microphone.").font(.caption).foregroundStyle(Color.muted)
+        Text("Starts when Sidekick opens. Audio is processed locally, including during an active background audio session. Pause returns to wake listening. Use Mic off to stop the microphone.").font(.caption).foregroundStyle(Color.muted)
         Picker("Fallback language", selection: $a.db.language) {
           ForEach(["English", "Hindi", "Hinglish"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented)

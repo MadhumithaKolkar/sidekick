@@ -6,6 +6,11 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Pause and safety guidance
+
+- Pause returns to wake standby in Talk and Safety, including spoken pause. Mic off and “stop listening” disable the mic. Kept the requested wake gate with visible feedback for misses. Speech callbacks report completion, cancellation and withheld replies.
+- Current unsafe variants enter practical guidance. Past reports ask if the danger is current before opening an incident. Updated Qwen fallback prompt. iPhone silent checks passed 78 hands-free, 4 interruption and 36 stress. Live mic and audible playback remain unverified.
+
 ### 2026-12-19 · Claude · Critical UX bug: default wake-word gate silently eats normal speech
 User reported "the app doesn't even listen to me or talk back when I speak to it." Traced it: `armAutomatically()` auto-starts Live with `wakeArmed = true` on launch (`autoWake` defaults true). In `acceptSpeech` (LiveSession.swift), `if wakeArmed && command == nil { voice.voiceDraft = nil; return }` discards any utterance that doesn't start with "Hey/Hi/Hello Sidekick" (or Hindi equivalent), with zero feedback, audible or visual, that anything was heard and ignored. Since the turn never reaches `submit()`, there's nothing to speak back either, same root cause explains both halves of the complaint. The only UI hint is a small caption ("Say the wake phrase, then speak") under the welcome card, easy to miss entirely on a first open.
 

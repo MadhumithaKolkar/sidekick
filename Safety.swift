@@ -155,16 +155,28 @@ struct Incident: Codable, Identifiable {
         "scared of exams", "scared of spiders", "\"",
       ])
   }
+  // Past and ambiguous reports get a local question only. No photo, incident or alert.
+  static func needsSafetyQuestion(_ input:String) -> Bool {
+    let s = normalized(input)
+    guard !excluded(s), !sensitive(s), !contains(s,["i feel safe now","i am safe now","i'm safe now","not feeling unsafe","don't feel unsafe","do not feel unsafe","not scared"]) else { return false }
+    let words = SpeechQuality.words(s).joined(separator:" ")
+    return words.range(of:#"\b(?:i (?:was feeling|felt|was|used to feel) (?:very |really )?(?:un ?safe|in danger)|i didn t feel safe|i (?:don t|do not) know if i (?:am|m) safe|i (?:am|m) not sure (?:if )?i (?:am|m) safe|something (?:feels|is) wrong|i think i might be in trouble)\b"#,options:.regularExpression) != nil || contains(s,["unsafe lag raha tha","unsafe lag rahi thi","डर लग रहा था"])
+  }
   static func directPhotoReport(_ input:String) -> Bool {
     let s = normalized(input)
     guard !excluded(s), !sensitive(s), !refusesSharing(s), !contains(s,["don't take","do not","no camera","no photo","नहीं लेना","मत","mat lo","without","never","no pictures","don't record"]) else { return false }
-    return ["i feel unsafe","i am unsafe","i am in danger","i feel unsafe right now","i don't feel safe","mujhe unsafe lag raha hai","मैं असुरक्षित हूँ"].contains(s)
+    return ["i feel unsafe","i am feeling unsafe","i'm feeling unsafe","i am unsafe","i am in danger","i feel unsafe right now","i don't feel safe","mujhe unsafe lag raha hai","मैं असुरक्षित हूँ"].contains(s)
   }
   static func starts(_ input: String) -> Bool {
     let s = normalized(input)
     guard !excluded(s), !contains(s,["not feeling unsafe","don't feel unsafe","do not feel unsafe","i feel safe now","i am safe now"]) else { return false }
     let words = SpeechQuality.words(s).joined(separator:" ")
-    if words.range(of:#"\bi (?:feel|am|m feeling) (?:unsafe|un safe|undafe)\b"#,options:.regularExpression) != nil { return true }
+    if needsSafetyQuestion(s) && !pursuit(s) && !panic(s) && !contains(s,["now i","still feel","still being","but now","i feel unsafe","i am feeling unsafe"]) {
+      if !urgentRisk(s) || s == "i was in danger" { return false }
+    }
+    if words.range(of:#"\b(?:not feeling|don t feel|do not feel|not|never felt) (?:really |very )?un ?safe\b"#,options:.regularExpression) != nil { return false }
+    if words.range(of:#"\b(?:i (?:still |really )?(?:feel|am|m|am feeling|m feeling|am still feeling|m still feeling)|^feeling) (?:really |very |so |quite |a little |kind of )?(?:unsafe|un safe|undafe)\b"#,options:.regularExpression) != nil { return true }
+    if words.range(of:#"\b(?:i (?:am|m) not feeling|i (?:don t|do not) feel|i no longer feel|i (?:am|m) not|not feeling) (?:very |at all |really )?safe\b"#,options:.regularExpression) != nil { return true }
     return s == "emergency" || s == "help me breathe" || panic(s) || pursuit(s) || urgentRisk(s) || SpeechQuality.alarm(s)
       || contains(
         s,
@@ -255,7 +267,8 @@ struct Incident: Codable, Identifiable {
     }
     if handedOff || shortcutCompleted == true { return "waiting" }
     if requested { return seesGuard == true && !urgent ? "guard" : "ready" }
-    if first && followed && step == .danger { return "follow" }
+    if first && step == .danger { return "follow" }
+    if step == .location && followed && !urgent && hasLandmark != true { return "pursuitLocation" }
     if step == .scene && hasLandmark != true && points.isEmpty { return "nearby" }
     return step.rawValue
   }
@@ -432,7 +445,12 @@ struct MessagesSheet: UIViewControllerRepresentable {
     let prepared = incident.requested && !wasRequested
     let key = incident.promptKey(first:first, newPanic:incident.distressed && !wasDistressed,
       newUrgency:incident.urgent && !wasUrgent)
-    safetyPrompt = Voice.phrase(key,replyLanguage)
+    safetyPrompt = key == "pursuitLocation"
+      ? tr("If you can, move toward staff or a busy place. What landmark can you see?",
+           "हो सके तो किसी कर्मचारी या भीड़ वाली जगह के पास जाएँ। कौन सी निशानी दिख रही है?",
+           "Ho sake toh staff ya logon ke paas jao. Kaunsa landmark dikh raha hai?")
+      : Voice.phrase(key,replyLanguage)
+    if safetyPrompt == "I'm here." { safetyPrompt = incident.step.ask(replyLanguage) }
     if first { signalRoute(connected ? "On device" : "Offline","Safety check · local only") }
     if let landmark = incident.landmark, landmark == String(text.prefix(140)) {
       feed.emit("Memory","Landmark saved","Incident only · no transcript exported",online:connected)
@@ -485,15 +503,9 @@ struct MessagesSheet: UIViewControllerRepresentable {
     }
   }
   func pauseSafety() {
-    let listenAgain = live && autoWake && !isRehearsal
-    stopLive()
-    if listenAgain {
-      Task { @MainActor in self.armAutomatically() }
-    }
+    standby()
     handsFreeSafety = false
     if !isRehearsal { AlertHandoff().clear() }
-    voice.stop()
-    voice.hush()
     draft = ""
     safetyActive = false
     reviewSOS = false
@@ -663,10 +675,10 @@ struct SafetyRoom: View {
           .lineLimit(1...3).autocorrectionDisabled().focused($typing)
           Button {
             typing = false
-            if a.live { a.stopLive() } else { a.startLive() }
+            if a.live { a.pauseConversation() } else { a.startLive() }
           } label: {
             Image(systemName: v.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44)
-          }.accessibilityLabel("Speak")
+          }.accessibilityLabel(a.live ? "Pause conversation" : "Speak")
           Button {
             typing = false
             Task { await a.submit() }

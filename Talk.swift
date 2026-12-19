@@ -49,7 +49,7 @@ struct Talk: View {
     if a.live && a.wakeArmed {
       a.wakeArmed = false; v.stop()
     } else if a.live {
-      v.stop(); v.hush(); a.wakeArmed = true
+      a.pauseConversation()
     } else { a.autoWake = true; a.startLive() }
   }
   @FocusState var typing: Bool
@@ -83,7 +83,7 @@ struct Talk: View {
       if a.live {
         LiveBar(a:a,v:v).padding(.horizontal,20)
         if a.wakeArmed {
-          Text("Local wake listening · continues while locked" + (a.book.autoPhoto == true ? " · Safety camera on" : " · Safety camera off")).font(.caption).foregroundStyle(Color.muted)
+          Text("Wake listening on this phone" + (a.book.autoPhoto == true ? " · Safety camera on" : " · Safety camera off")).font(.caption).foregroundStyle(Color.muted)
         }
       } else {
         HStack {
@@ -190,7 +190,7 @@ struct Talk: View {
             VStack(alignment: .leading, spacing: 3) {
               Text(a.live ? (a.wakeArmed ? "Hey Sidekick…" : "Live conversation") : "Talk to Sidekick").font(.studio(26)).tracking(-0.8)
                 .minimumScaleFactor(0.72).lineLimit(1)
-              Text(a.wakeArmed ? "Say the wake phrase, then speak" : a.live ? "Pause to send · no taps needed" : "Talk hands-free, even offline").font(
+              Text(a.wakeArmed ? "Say Hey Sidekick or tap here to talk" : a.live ? "Pause to send · no taps needed" : "Talk hands-free, even offline").font(
                 .studio(14, false))
             }
             Spacer()
@@ -316,7 +316,7 @@ struct Talk: View {
               ink
             ).frame(width: 48, height: 48).background(
               a.live ? Color.orange : ice, in: Circle())
-          }.accessibilityLabel(a.live && !a.wakeArmed ? "End live" : "Speak")
+          }.accessibilityLabel(a.live && !a.wakeArmed ? "Pause conversation" : "Speak")
         }
       }.buttonStyle(.plain).padding(7).background(
         .white.opacity(0.08), in: RoundedRectangle(cornerRadius: 32)

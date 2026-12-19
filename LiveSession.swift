@@ -10,7 +10,7 @@ enum VoiceCommand {
     return String(text[range.upperBound...])
   }
   static func end(_ s:String) -> Bool {
-    ["stop listening","end conversation","end live voice","stop sidekick","goodbye sidekick","बात बंद करो","sunna band karo"].contains(Incident.normalized(s))
+    ["pause","pause conversation","pause the conversation","pause sidekick","stop listening","end conversation","end live voice","stop sidekick","goodbye sidekick","बात बंद करो","sunna band karo"].contains(Incident.normalized(s))
   }
 }
 
@@ -20,7 +20,22 @@ enum VoiceCommand {
       !ProcessInfo.processInfo.arguments.contains(where:{ $0.hasPrefix("--") }) else { return }
     startLive(wake:true)
   }
+  func standby() {
+    voice.hush()
+    voice.stop()
+    voice.voiceDraft = nil
+    safetyCheckUntil = .distantPast
+    wakeMiss = false
+    guard live, autoWake || isRehearsal else { stopLive(); return }
+    voice.waitingForWake = true
+    wakeArmed = true
+    liveStatus = "Say “Hey Sidekick”"
+  }
+  func pauseConversation() {
+    if safetyActive { pauseSafety() } else { standby() }
+  }
   func stopLive() {
+    wakeMiss = false
     voice.continuous = false
     voice.waitingForWake = false
     liveToken = UUID()
@@ -82,12 +97,14 @@ enum VoiceCommand {
           self.voice.waitingForWake = self.wakeArmed
           try self.voice.beginWhisper("auto",update:{ [weak self] line in
             guard let self, self.liveToken == id else { return }
+            let capture = self.voice.token
             Task { @MainActor in
-              guard self.liveToken == id else { return }
+              guard self.liveToken == id, self.voice.token == capture else { return }
               await self.acceptSpeech(line)
             }
           },fail:{ [weak self] _ in
             guard let self, self.liveToken == id else { return }
+            self.wakeMiss = self.wakeArmed
             self.liveStatus = self.wakeArmed ? "Say “Hey Sidekick”" : "Listening again…"
           })
         } catch {
@@ -115,10 +132,11 @@ enum VoiceCommand {
     }
     let text = (command ?? line).trimmingCharacters(in:.whitespacesAndNewlines)
     wakeArmed = false
+    wakeMiss = false
     voice.voiceDraft = nil
     if VoiceCommand.end(text) {
       if Incident.normalized(text) == "stop listening" { autoWake = false; stopLive() }
-      else { wakeArmed = true }
+      else { pauseConversation() }
       return
     }
     if text.isEmpty {
@@ -153,12 +171,14 @@ struct LiveBar:View {
   var body:some View {
     HStack(spacing:10) {
       Image(systemName:v.decoding ? "cpu" : "waveform").foregroundStyle(Color.lime)
-      Text(a.wakeArmed ? "Say “Hey Sidekick”" : v.decoding ? "Transcribing locally…" : v.hearingSpeech ? "Hearing you…" : a.liveStatus).font(.studio(13,false))
+      Text(a.wakeArmed ? (v.decoding ? "Checking wake phrase…" : v.hearingSpeech ? "Hearing you…" : a.wakeMiss ? "Wake phrase missed. Say “Hey Sidekick” or tap the mic." : "Say “Hey Sidekick”") : v.decoding ? "Transcribing locally…" : v.hearingSpeech ? "Hearing you…" : a.liveStatus).font(.studio(13,false))
       Spacer()
-      Button(a.wakeArmed ? "Pause" : "End live"){
-        if a.wakeArmed { a.autoWake = false; a.stopLive() }
-        else { a.voice.stop(); a.voice.hush(); a.wakeArmed = true }
-      }.font(.studio(14)).foregroundStyle(Color.gold).frame(minHeight:40)
+      if !a.safetyActive {
+        Button(a.wakeArmed ? "Mic off" : "Pause"){
+          if a.wakeArmed { a.autoWake = false; a.stopLive() }
+          else { a.pauseConversation() }
+        }.font(.studio(14)).foregroundStyle(Color.gold).frame(minHeight:40)
+      }
     }.padding(.horizontal,14).background(Color.panel,in:RoundedRectangle(cornerRadius:16))
   }
 }
@@ -287,14 +307,14 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
         if name == "wakeOnly" {
           check("Wake alone opens conversation",!wakeArmed && turns.count == oldCount && !safetyActive)
         } else if name == "wakeSafety" {
-          check("Wake plus unsafe starts interview",!wakeArmed && safetyActive && safetyPrompt == Voice.phrase("danger",replyLanguage))
+          check("Wake plus unsafe starts interview",!wakeArmed && safetyActive && safetyPrompt == Voice.phrase("follow",replyLanguage))
           if safetyActive { await acceptSpeech("Stop",quiet:true); live = true }
         } else if name == "wakeSecond" {
           check("Wake plus reminder stored",!wakeArmed && reminders.count == 2 && reminders.first?.due != nil)
         } else if name == "notWake" {
           check("Other name ignored",wakeArmed && turns.count == oldCount && !safetyActive)
         } else if name == "unsafeExact" {
-          check("Unsafe audio starts interview",safetyActive && book.current?.step == .danger && safetyPrompt == Voice.phrase("danger",replyLanguage))
+          check("Unsafe audio starts interview",safetyActive && book.current?.step == .danger && safetyPrompt == Voice.phrase("follow",replyLanguage))
           check("Camera eligible",Incident.directPhotoReport(text))
           check("Bundled question available",Voice.audioURL(safetyPrompt) != nil)
           await acceptSpeech("No",quiet:true)
@@ -312,6 +332,32 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
         }
       } catch { check(name+" fixture",false) }
     }
+    for phrase in ["I am feeling unsafe","I'm feeling really unsafe","I am not feeling safe","Feeling unsafe","I don't feel very safe","मुझे डर लग रहा है","Mujhe unsafe lag raha hai"] {
+      check("Current report "+phrase,Incident.starts(phrase))
+    }
+    for phrase in ["I am not feeling unsafe","I'm not feeling very unsafe","What if I feel unsafe","In the movie I am feeling unsafe"] {
+      check("Excluded "+phrase,!Incident.starts(phrase) && !Incident.directPhotoReport(phrase))
+    }
+    for _ in 0..<3 {
+      pauseConversation()
+      check("Pause returns to wake",live && wakeArmed && voice.waitingForWake)
+      await acceptSpeech("Hey Sidekick",quiet:true)
+      check("Wake again after pause",live && !wakeArmed)
+      await acceptSpeech("Pause",quiet:true)
+      check("Spoken pause returns to wake",live && wakeArmed)
+    }
+    await acceptSpeech("Hey Sidekick, I was feeling unsafe",quiet:true)
+    check("Past report asks current safety",!safetyActive && awaitingSafetyCheck && turns.last?.answer.contains("unsafe now") == true)
+    await acceptSpeech("No",quiet:true)
+    check("No incident for past report",!safetyActive && !awaitingSafetyCheck)
+    await acceptSpeech("I am feeling unsafe",quiet:true)
+    check("Practical first step and immediate danger question",safetyActive && safetyPrompt.contains("Move toward") && safetyPrompt.contains("immediate danger?"))
+    await acceptSpeech("Someone is following me",quiet:true)
+    check("Pursuit prompts for landmark",safetyPrompt.contains("landmark") && safetyPrompt.contains("staff"))
+    pauseSafety()
+    check("Safety pause keeps wake listener",!safetyActive && wakeArmed && live)
+    await acceptSpeech("Hey Sidekick, what time is it?",quiet:true)
+    check("New command after safety pause",!safetyActive && !wakeArmed && turns.last?.decision.contains(Intent.time.reason) == true)
     await streamChecks(check)
     check("No cloud turns",db.logs.allSatisfy { !$0.isCloud })
     feed.emit("Run","Complete","Microphone, playback, capture, notifications and dispatch excluded",online:false)
