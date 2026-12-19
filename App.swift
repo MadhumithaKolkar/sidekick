@@ -93,8 +93,7 @@ struct Turn: Identifiable {
   var awaitingSafetyCheck: Bool { Date() < safetyCheckUntil }
   func spokenCheck(_ value: String) -> Bool {
     if awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां","no","nahi","नहीं"].contains(Incident.normalized(value)) { return true }
-    guard Topic.detect(value) == nil else { return false }
-    return OfflineIntent.shouldAsk(value,intent:Router.intent(value,last:city),result:OfflineIntent.assess(value))
+    return SkillDecision.decide(value,last:city,online:false,planner:false,spent:0).checkIn
   }
   @Published var automaticWeather = false
   var chatHistory = [String]()
@@ -284,11 +283,6 @@ struct Turn: Identifiable {
     var reply = ""
     var label = s
     var silent = false
-    let prediction = OfflineIntent.assess(s)
-    if let prediction {
-      feed.emit("Intent", prediction.label, "Offline ridge · margin " + String(format:"%.2f",prediction.margin),
-        online:connected,ms:Int(Date().timeIntervalSince(submitted)*1000))
-    }
     let confirm = awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां"].contains(Incident.normalized(s))
     safetyCheckUntil = .distantPast
     if confirm && !safetyActive {
@@ -312,20 +306,17 @@ struct Turn: Identifiable {
       }
       return
     }
-    if let task = Topic.detect(s) {
-      await plan(task, s)
+    let decision = SkillDecision.decide(s,last:city,online:connected,
+      planner:plannerEnabled && Self.plannerURL != nil,spent:spend,automatic:automaticWeather)
+    feed.emit("Intent",decision.prediction,decision.label+" · "+decision.why+" · "+decision.service.rawValue,
+      online:connected,ms:Int(Date().timeIntervalSince(submitted)*1000))
+    if let task = decision.topic {
+      await plan(task,s,decision:decision)
       return
     }
     let phrase = Incident.normalized(s)
-    if Incident.contains(
-      phrase,
-      [
-        "going on a hike", "going on a trip", "going hiking", "plan a trek", "offline map",
-        "show my map", "save a checkpoint", "save a waypoint", "lost my way", "i am lost",
-        "i'm lost", "raasta bhool", "रास्ता भूल", "मैप", "नक्शा",
-      ])
-    {
-      if phrase.contains("checkpoint") || phrase.contains("waypoint") {
+    if decision.navigation {
+      if decision.explicitNavigation && (phrase.contains("checkpoint") || phrase.contains("waypoint")) {
         mark(nil, downloadMap: false)
       }
       showTrail = true
@@ -335,7 +326,7 @@ struct Turn: Identifiable {
       persist()
       return
     }
-    if let (kind, create) = Capture.match(s) {
+    if let (kind, create) = decision.photo {
       feed.emit(
         "Turn", "Photo memory", create ? "Local camera requested" : "Search local album",
         online: connected)
@@ -360,23 +351,20 @@ struct Turn: Identifiable {
       persist()
       return
     }
-    let original = Router.intent(s, last: city)
-    let checkIn = OfflineIntent.shouldAsk(s,intent:original,result:prediction)
-    let intent: Intent = checkIn ? .chat : original
+    let checkIn = decision.checkIn
+    let intent = decision.intent
     currentQuestion = intent.reason == "Privacy protection" ? "Private request" : s
     let routeEvidence: String
     if checkIn {
       routeEvidence = "Possible distress · Ask locally"
     } else if case .weather = intent {
-      routeEvidence =
-        connected
-        ? "Fresh temperature needed · No local live feed" : "Live feed unavailable · Stay local"
+      routeEvidence = decision.why
     } else {
       routeEvidence = intent.reason
     }
     feed.emit("Route", intent.evalLabel, routeEvidence, online: connected)
     let classification = Int(Date().timeIntervalSince(submitted) * 1000)
-    var reason = checkIn ? routeEvidence : intent.reason
+    var reason = routeEvidence
     status = "Thinking locally · " + reason
     signalRoute(connected ? "On device" : "Offline", reason)
     var cloud = false
@@ -414,7 +402,7 @@ struct Turn: Identifiable {
       reply = "Ready to simulate a check-in for \(db.contact)."
     case .weather(let c):
       city = c
-      let service = ServiceRoute.weather(connected,automatic:automaticWeather)
+      let service = decision.service
       if service != .local {
         status = "Live weather needs the cloud"
         let allowed: Bool
@@ -450,7 +438,7 @@ struct Turn: Identifiable {
           reply = "I couldn’t verify the temperature in \(c). Try again when connected."
         }
       } else {
-        reply = "I need a connection for live weather in \(c)."
+        reply = connected ? tr("I stayed offline. Ask for current weather with a city name.", "मैंने इंटरनेट इस्तेमाल नहीं किया। मौसम के लिए शहर बताएं।", "Main offline rahi. Mausam ke liye city batao.") : "I need a connection for live weather in \(c)."
       }
     case .save(let value):
       if db.remember {
@@ -638,6 +626,7 @@ struct Home: View {
           if ProcessInfo.processInfo.arguments.contains("--rubric-check") {
             Assistant(test:true).intentTests()
             Assistant(test:true).goldenSuite()
+            Assistant(test:true).goldenSuite(compare:true)
             Assistant(test:true).handoffTests()
             await Assistant(test:true).runSuite(liveMap:false)
             await Assistant(test:true).interruptionTests()

@@ -7,7 +7,8 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 ---
 
 ### Codex · Local quality and model boundary
-- The production classifier is hybrid. Engine.classify and Router.intent use rules. Dashboard/train_intent.py fits ridge weights in IntentModel.json. OfflineIntent.predict runs inference via Policy.assess and App.submit. Only the local check-in can be triggered by the learned signal. The network policy remains deterministic.
+- SkillDecision.decide in Policy.swift now combines the 20-class RouteModel.json (288 synthetic examples) and the original distress model. Both weather and planner require ML support. Keep deterministic privacy, safety, write permissions, connectivity and spend gates. An HTTPS SidekickPlannerURL is still needed for the phone planner.
+- Offline evals → ML routing compares rules vs hybrid on 83 regression fixtures, including 55 golden cases. Simulator measured 66 vs 83 correct skill + service, 5 vs 12 of 12 cloud needs. No remote calls. A Hindi safety example overlaps training and bypasses the model. Newest physical phone install was blocked by connection loss. Verify on hardware before release.
 - Activity → Offline quality review saves aggregate windows of five live turns. Compare two groups locally. Dashboard Live evals / Offline evals → Quality report recomputes over available traces. Synthetic examples are separate. No team upload. Test with swiftc LocalQuality.swift Tests/Quality/main.swift -o build/quality-tests && build/quality-tests.
 
 ### Codex · Offline intent, judge checks and SOS

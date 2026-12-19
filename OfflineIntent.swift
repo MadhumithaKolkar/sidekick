@@ -3,11 +3,13 @@ import Foundation
 struct OfflineIntent: Decodable {
   let labels: [String]
   let weights: [String:[Int]]
-  static let shared: Self? = {
-    guard let url = Bundle.main.url(forResource:"IntentModel", withExtension:"json"),
+  static let shared = load("IntentModel")
+  static let router = load("RouteModel")
+  private static func load(_ name: String) -> Self? {
+    guard let url = Bundle.main.url(forResource:name, withExtension:"json"),
           let data = try? Data(contentsOf:url) else { return nil }
     return try? JSONDecoder().decode(Self.self, from:data)
-  }()
+  }
   struct Result {
     let label: String
     let margin: Double

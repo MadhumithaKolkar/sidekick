@@ -65,19 +65,13 @@ extension Log {
 @MainActor extension Assistant {
   var spend: Double { db.logs.reduce(0) { $0 + (charges[$1.id.uuidString] ?? 0) } }
   var costLabel: String { Meter.amount(spend) }
-  func plan(_ topic: Topic, _ question: String) async {
+  func plan(_ topic: Topic, _ question: String, decision routing: SkillDecision) async {
     currentQuestion = question
     status = "Comparing options · Checking local coverage"
     let language = ["English", "Hinglish", "Hindi"].contains(replyLanguage) ? replyLanguage : "English"
-    let allowed = ServiceRoute.planner(connected, enabled:plannerEnabled, spent:spend) == .approval
-    let why = "Multi-step comparison · Local notes cannot compare these options"
-    feed.emit(
-      "Route", "Compare options",
-      allowed
-        ? why
-        : !connected
-          ? "No signal · Offline guide"
-          : !plannerEnabled ? "Cloud planner disabled" : "Budget guard", online: connected)
+    let allowed = routing.service == .approval && routing.topic == topic && plannerEnabled && connected && Meter.canStart(spend)
+    feed.emit("Route","Compare options",routing.why,online:connected)
+    signalRoute(allowed ? "Cloud proposed" : "On device",routing.why)
     var approved = false
     if allowed {
       approved = await withCheckedContinuation { continuation in
@@ -92,7 +86,7 @@ extension Log {
     var charge = 0.0
     var failed = false
     var cloud = false
-    if approved && connected && Meter.canStart(spend), let url = Self.plannerURL {
+    if approved && plannerEnabled && connected && Meter.canStart(spend), let url = Self.plannerURL {
       signalRoute("Cloud · Gemini", "Approved comparison · fixed topic only")
       status = "Calling Gemini · Comparing trade-offs"
       feed.emit(

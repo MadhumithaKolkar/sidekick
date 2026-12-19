@@ -62,7 +62,8 @@ function show(){
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
  document.querySelectorAll('[data-tab]').forEach(b=>b.hidden=live&&b.dataset.tab!=='trace');
  $('historyTitle').textContent=live?'LIVE SESSIONS':'COMPLETED RUNS';
- $('scope').textContent=live?'Recorded conversations · local traces':'Completed tests · local analysis';
+ const source=globalThis.location?.port==='8765'?'Simulator':globalThis.location?.port==='8767'?'iPhone traces':'Local traces';
+ $('scope').textContent=source+(live?' · conversations':' · completed tests');
  $('export').hidden=view==='quality'||!r;
  $('live').hidden=!live;
  $('live').classList.toggle('active',follow);
@@ -87,7 +88,10 @@ function show(){
  return '<button data-step="'+t.step+'" class="'+(selected===t.step?'chosen':'')+'" title="'+esc(t.action)+' · '+latency(t.ms)+'"><b style="height:'+(9+35*Math.sqrt((t.ms||0)/max))+'px;background:var(--'+color+')"></b>'+(t.kind==='Map'?'Map':turns(r).indexOf(t)+1)+'</button>'
  }).join('')+'</div><div class="sub">'+(timeline.length?'Select a bar to inspect its event. Height scales with the square root of processing time.':'Start a conversation in Sidekick to see the first turn.')+'</div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',b.dataset.tab===view));
- if(view==='intent'){
+ if(view==='routing'){
+  if(name(r)==='ML routing'&&done)routerPanel(r);
+  else $('pane').innerHTML='<div class="empty">No ML comparison on this source. Run --rubric-check or <a href="http://127.0.0.1:8765/#routing">view the simulator comparison</a>.</div>';
+ }else if(view==='intent'){
   if(name(r)!=='Offline intent'||!done){
    $('pane').innerHTML='<div class="empty">No completed intent suite yet. Launch Sidekick with --rubric-check.</div>';
   } else intentPanel(r);
@@ -99,6 +103,7 @@ function show(){
  ['P2 · Context','Offline safety','Memory, unknown facts, reconnect and the 15-turn sequence.'],
  ['P2 · Offline map','Trail + live map','Public grid download and offline file reload.'],
  ['P1 · Offline intent','Offline intent','Safety detection against rules alone. Held-out text, no microphone.'],
+ ['P3 · ML routing','ML routing','Paired regression suite. Simulated permissions and services.'],
  ['P3 · Routing','Golden routing','Intent and proposed service, with availability assumed. No paid calls.'],
  ['P4 · Alert guard','SOS guard','Expiry, replay and disclosure tests. No real recipients.'],
  ['P5 · Interruption','Interruption','Synthetic input stops a muted prompt. Includes clip lead-in.'],
@@ -130,16 +135,17 @@ function show(){
  $('base').onchange=e=>{base=e.target.value;show()};
  }
 }
-function select(run){active=run;selected=base=null;filter='All';intentFilter='all';view=name(current())==='Offline intent'&&current().some(t=>t.action==='Complete')?'intent':turns(current()).length===0&&checks(current()).length?'checks':'trace';show()}
+function select(run){active=run;selected=base=null;filter='All';intentFilter=routerFilter='all';view=name(current())==='ML routing'?'routing':name(current())==='Offline intent'&&current().some(t=>t.action==='Complete')?'intent':turns(current()).length===0&&checks(current()).length?'checks':'trace';show()}
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
  if(d.mode){switchMode(d.mode);return}
  if(d.preview){preview=!preview;show();return}
- if(d.inspect){follow=false;active=d.inspect;view='checks';base=selected=null;show();return}
+ if(d.inspect){follow=false;select(d.inspect);return}
+ if(d.routing){routerFilter=d.routing;show();return}
  if(d.id){follow=false;select(d.id)}
  if(d.intent){intentFilter=d.intent;show();return}
- if(d.tab){preview=false;if(d.tab==='intent')pickIntent();else view=d.tab;show()}
+ if(d.tab){preview=false;if(d.tab==='routing')pickRouting();else if(d.tab==='intent')pickIntent();else view=d.tab;show()}
  if(d.filter){filter=d.filter;selected=null;show()}
  if(d.step){selected=Number(d.step);filter='All';view='trace';show();$('step'+selected)?.scrollIntoView({block:'center',behavior:'smooth'})}
 };
@@ -160,16 +166,24 @@ async function poll(){
  runs=[...grouped.values()].sort((a,b)=>b[0].time-a[0].time);
  $('actions').hidden=obj.readOnly;
  if(jump&&!obj.queued&&runs[0]&&!liveRun(runs[0])&&complete(runs[0])){mode='offline';select(id(runs[0]));jump=false;$('notice').textContent=''}
+ if(view==='routing' && (!current() || name(current())!=='ML routing') && runs.some(t=>name(t)==='ML routing'&&complete(t)))pickRouting()
  if(follow){const latest=runs.find(t=>liveRun(t)&&turns(t).length)||runs.find(liveRun);if(latest)active=id(latest)}
  if(!current()||liveRun(current())!==(mode==='live')){
    const list=historyForMode();active=list[0]?.[0].run;
    if(view!=='quality') view=mode==='offline'?'checks':'trace';
  }
+ if(openRouting&&runs.length){pickRouting();openRouting=false}
  if(openIntent&&runs.length){pickIntent();openIntent=false}
  show()
  }
  }catch{$('connection').textContent='Local reader disconnected';prev=''}
  setTimeout(poll,350)
+}
+let routerFilter='all',openRouting=globalThis.location?.hash==='#routing';
+function pickRouting(){
+ const target=current()&&name(current())==='ML routing'&&complete(current())?current():runs.find(t=>name(t)==='ML routing'&&complete(t));
+ if(target)active=id(target);
+ follow=false;view='routing';routerFilter='all';
 }
 let intentFilter='all', openIntent=globalThis.location?.hash==='#intent';
 function pickIntent(){
@@ -210,5 +224,34 @@ function intentPanel(run){
  $('pane').innerHTML='<div class="line"><h2>Phrase decisions</h2><div class="filter">'+Object.entries(filters).map(([key,[title,test]])=>'<button data-intent="'+key+'" class="'+(key===intentFilter?'selected':'')+'">'+title+' · '+rows.filter(test).length+'</button>').join('')+'</div></div>'+
  '<p class="sub">A predicted threat or distress can prompt a local question. It cannot authorize a photo, cloud call or SOS. Phrase IDs refer to the synthetic cases in Eval.swift.</p>'+
  table(['Case','Expected','Rules','Classifier','Combined','Time','Result'],visible.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+decision(x.expected)+'</td><td>'+decision(x.rules)+'</td><td>'+esc(x.label)+'</td><td>'+decision(x.hybrid)+'</td><td>'+x.us+' µs</td><td>'+status(x.status)+'</td></tr>'))+
- '<details><summary>What runs on the phone?</summary>'+table(['Task','Local component'],[['Intent','Multilingual ridge classifier · 59.6 KB · 122 training phrases'],['Speech recognition','Whisper Small multilingual'],['Conversation','Qwen 2.5 0.5B Instruct · Q4_K_M'],['Voice','Bundled Kokoro safety prompts and iOS speech synthesis'],['Camera text','Apple Vision OCR'],['Actions','Separate permission and privacy checks']].map(([task,model])=>'<tr><td>'+task+'</td><td>'+model+'</td></tr>'))+'</details>';
+ '<details><summary>What runs on the phone?</summary>'+table(['Task','Local component'],[['Routing','20-class ridge model · 288 synthetic phrases'],['Safety cues','Multilingual ridge classifier · 59.6 KB · 122 training phrases'],['Speech recognition','Whisper Small multilingual'],['Conversation','Qwen 2.5 0.5B Instruct · Q4_K_M'],['Voice','Bundled Kokoro safety prompts and iOS speech synthesis'],['Camera text','Apple Vision OCR'],['Actions','Separate permission and privacy checks']].map(([task,model])=>'<tr><td>'+task+'</td><td>'+model+'</td></tr>'))+'</details>';
+}
+
+function routerPanel(r){
+ const rows=checks(r).map(t=>{
+  const [want,service,rule,prior,model,skill,route]=t.reason.split('|');
+  const old=want.split('_or_').includes(rule)&&prior===service;
+  return {id:t.action,want,service,rule,prior,model,skill,route,old,ok:t.status==='passed'};
+ });
+ if(!rows.length||rows.some(x=>!x.route)){
+  $('pane').innerHTML='<div class="empty">No complete comparison available.</div>';return
+ }
+ const n=fn=>rows.filter(fn).length;
+ const total=rows.length,before=n(t=>t.old),after=n(t=>t.ok);
+ const excess=k=>n(t=>t.service==='local'&&t[k]!=='local');
+ const missed=k=>n(t=>t.service!=='local'&&t[k]==='local');
+ const expected=n(t=>t.service!=='local');
+ const score=k=>n(t=>t[k]===t.service);
+ $('metrics').innerHTML=metric('Skill + route',after+' / '+total,'Rules alone '+before+' / '+total)+
+  metric('Cloud needs found',(expected-missed('route'))+' / '+expected,'Rules alone '+(expected-missed('prior'))+' / '+expected)+
+  metric('Extra cloud proposals',excess('route'),'Rules alone '+excess('prior'))+metric('Missed cloud needs',missed('route'),'Rules alone '+missed('prior'));
+ const bar=(label,count)=>'<div class="intentBar"><b>'+label+'</b><div><span style="width:'+100*count/total+'%"></span></div><strong>'+count+' / '+total+'</strong></div>';
+ $('timeline').innerHTML='<div class="line"><h2>Correct skill and service</h2>'+pill('Paired text test · zero calls','good')+'</div>'+
+  bar('Rules alone',before)+bar('ML + guards',after)+'<p class="sub">Service alone matched '+score('prior')+' cases with rules and '+score('route')+' with ML. Both use the same hard guards. Planner availability is simulated. Approval means a proposed request only.</p>';
+ const groups={all:['All',()=>true],changed:['Changed',t=>t.skill!==t.rule||t.prior!==t.route],cloud:['Cloud',t=>[t.service,t.prior,t.route].some(x=>x!=='local')],regressed:['Regressed',t=>t.old&&!t.ok],fail:['Failed',t=>!t.ok]};
+ const fmt=(skill,route)=>esc(skill.replaceAll('_',' '))+'<br>'+pill(route==='local'?'Local':route==='cloud_on_approval'?'Approval':'Cloud',route==='local'?'':'warn');
+ $('pane').innerHTML='<div class="line"><h2>Routing decisions</h2><div class="filter">'+Object.entries(groups).map(([k,[title,fn]])=>'<button data-routing="'+k+'" class="'+(k===routerFilter?'selected':'')+'">'+title+' · '+n(fn)+'</button>').join('')+'</div></div>'+
+ '<p class="sub">Synthetic regression fixtures. Guarded cases bypass prediction. Uncertain predictions cannot start a cloud call. Skill accuracy here includes deterministic fallbacks.</p>'+
+ table(['Case','Expected','Rules','ML prediction','Final decision','Outcome'],rows.filter(groups[routerFilter][1]).map(t=>'<tr><td>'+esc(t.id)+'</td><td>'+fmt(t.want,t.service)+'</td><td>'+fmt(t.rule,t.prior)+'</td><td>'+esc(t.model)+'</td><td>'+fmt(t.skill,t.route)+'</td><td>'+pill(t.ok?(t.old?'Passed':'Recovered'):(t.old?'Regressed':'Failed'),t.ok?'good':'bad')+'</td></tr>'))+
+ '<details><summary>Production checks still open</summary><p>Physical phone planner connectivity, a metered 15-turn session, noisy live speech across languages and unattended alert delivery need independent verification.</p></details>';
 }

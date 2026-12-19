@@ -22,13 +22,17 @@ def features(text):
             result.update(w[i:i+n] for i in range(len(w)-n+1))
     return result
 
-rows = [(i, features(s)) for i, group in enumerate(examples.values()) for s in group.split('|')]
-vocab = sorted(set.union(*(f for _, f in rows)))
-x = np.array([[k in f for k in vocab] for _, f in rows], dtype=float)
-x /= np.linalg.norm(x, axis=1, keepdims=True)
-y = np.eye(len(examples))[[i for i, _ in rows]]
-weights = x.T @ np.linalg.solve(x @ x.T + 0.2 * np.eye(len(x)), y)
-model = dict(labels=list(examples), weights=dict(zip(vocab, np.rint(weights*10000).astype(int).tolist())))
-Path(__file__).resolve().parents[1].joinpath('IntentModel.json').write_text(
-    json.dumps(model, ensure_ascii=False, separators=(',', ':'))+'\n')
-print(len(rows), len(vocab))
+def train(examples, filename):
+    rows = [(i, features(s)) for i, group in enumerate(examples.values()) for s in group.split('|')]
+    vocab = sorted(set.union(*(f for _, f in rows)))
+    x = np.array([[k in f for k in vocab] for _, f in rows], dtype=float)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    y = np.eye(len(examples))[[i for i, _ in rows]]
+    weights = x.T @ np.linalg.solve(x @ x.T + 0.2 * np.eye(len(x)), y)
+    model = dict(labels=list(examples), weights=dict(zip(vocab, np.rint(weights*10000).astype(int).tolist())))
+    Path(__file__).resolve().parents[1].joinpath(filename).write_text(
+        json.dumps(model, ensure_ascii=False, separators=(',', ':'))+'\n')
+    print(len(rows), len(vocab))
+
+if __name__ == '__main__':
+    train(examples, 'IntentModel.json')

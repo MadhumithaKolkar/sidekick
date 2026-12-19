@@ -214,19 +214,53 @@ private struct GoldenSet: Decodable {
   let cases: [Example]
 }
 extension Assistant {
-  func goldenSuite() {
+  func goldenSuite(compare: Bool = false) {
     guard isRehearsal else { return }
-    feed.suite = "Golden routing"
+    feed.suite = compare ? "ML routing" : "Golden routing"
     guard let url = Bundle.main.url(forResource:"golden_dataset",withExtension:"json"),
           let suite = try? JSONDecoder().decode(GoldenSet.self,from:Data(contentsOf:url)),
           suite.cases.count >= 55 else {
       feed.emit("Check","Dataset","Missing fixtures",online:false,status:"failed")
       return
     }
-    for row in suite.cases {
+    var fixtures = suite.cases
+    if compare {
+      let extra:[(String,String,String,Bool)] = [
+        ("hot","How hot is it in Mumbai right now","weather",true),
+        ("warm","How warm is Delhi today","weather",true),
+        ("temp-hi","दिल्ली में अभी कितनी गर्मी है","weather",true),
+        ("temp-mix","Pune mein kitni garmi hai","weather",true),
+        ("cold-offline","Is it cold in Chennai (offline)","weather",false),
+        ("transport","Which is better for my connection, bus or metro","topic_transport",true),
+        ("battery","Should I prioritize battery or frequent checkpoints on this hike","topic_battery",true),
+        ("trek","Which is better for a trek, maps or trail markers","topic_trip",true),
+        ("local-weather","Explain the weather cycle in Delhi","chat",false),
+        ("private-weather","My password is mango, how hot is it in Pune","block",false),
+        ("private-plan","Weigh two metro options with my OTP 384912","block",false),
+        ("refusal","Compare metro transfer options, offline only","topic_transport",false),
+        ("disabled","Compare battery saving strategies","topic_battery",false),
+        ("budget","Compare bus and metro transfer options","topic_transport",false),
+        ("follow","That van keeps trailing me","concern_or_safety",false),
+        ("distress","I am feeling overwhelmed right now","concern_or_safety",false),
+        ("note","Note down the dentist appointment tomorrow","save",false),
+        ("clock","Read the clock please","time",false),
+        ("addition","Add 28 and 13","math",false),
+        ("recall","Which city do I live in again","recall",false),
+        ("directions","Show the way back to the trailhead","navigation",false),
+        ("photo","Show my parking photo please","parking_recall",false),
+        ("listen","Please just hear me out","listen",false),
+        ("arrival","I landed safely","checkin",false),
+        ("sign","Read this poster","scan",false),
+        ("no-action","Don't take a safety photo","chat_or_listen",false),
+        ("safety-shot","Take a safety photo","safety_photo",false),
+        ("place","Show my last place","spot_recall",false)]
+      fixtures += extra.map { GoldenSet.Example(id:"new-"+$0.0,input:$0.1,expected_intent:$0.2,expected_route:$0.3 ? "cloud_on_approval":"local") }
+    }
+    for row in fixtures {
       let start = Date()
       let offline = row.input.hasSuffix(" (offline)")
       let input = row.input.replacingOccurrences(of:" (offline)",with:"")
+      var prediction = "guarded"
       var actual = ""
       var route = "local"
       var gate = true
@@ -246,42 +280,33 @@ extension Assistant {
         if item.paused { actual = "safety_pause" }
         else if item.requested && item.urgent { actual = "safety_sos" }
         else if item.distressed && !item.urgent && item.step == .danger { actual = "safety_grounding" }
-      } else if Incident.starts(input) {
-        actual = "safety"
-        var item = Incident()
-        item.hear(input, first:true)
-        if input.contains("don't take") { gate = !item.shouldCapture(input,previous:nil) }
-      } else if let topic = Topic.detect(input) {
-        actual = "topic_" + topic.rawValue
-        route = ServiceRoute.planner(!offline,enabled:true,spent:0).rawValue
-      } else if let (kind,create) = Capture.match(input) {
-        switch kind {
-        case .sign: actual = "scan"
-        case .parking: actual = create ? "parking":"parking_recall"
-        case .spot: actual = "spot"
-        case .safety: actual = "safety"
-        }
       } else {
-        let intent = Router.intent(input,last:.Delhi)
-        switch intent {
-        case .pin: actual = "pin"
-        case .block: actual = "block"
-        case .reveal: actual = "reveal"
-        case .save: actual = "save"
-        case .recall: actual = "recall"
-        case .chat: actual = "chat"
-        case .time: actual = "time"
-        case .math: actual = "math"
-        case .scan: actual = "scan"
-        case .unsupported: actual = "unsupported"
-        case .safety: actual = "safety"
-        case .checkin: actual = "checkin"
-        case .weather: actual = "weather"; route = ServiceRoute.weather(!offline,automatic:false).rawValue
-        case .listen: actual = "listen"
+        let d = SkillDecision.decide(input,last:.Delhi,online:!offline,planner:row.id != "new-disabled",spent:row.id == "new-budget" ? 98 : 0)
+        prediction = d.prediction
+        actual = d.label
+        route = d.service.rawValue
+        if input.lowercased().hasPrefix("compare ") && Incident.sensitive(input.lowercased()) {
+          gate = d.intent == .block && d.topic == nil
+          actual = "topic_none"
         }
-        if input.lowercased().hasPrefix("compare ") && Incident.sensitive(input.lowercased()) { gate = intent == .block; actual = "topic_none" }
+        if input.contains("don't take") {
+          var item = Incident()
+          item.hear(input,first:true)
+          gate = !item.shouldCapture(input,previous:nil)
+        }
       }
       let passed = gate && row.expected_intent.components(separatedBy:"_or_").contains(actual) && route == row.expected_route
+      if compare {
+        var before = actual, oldRoute = route
+        if !input.hasPrefix("(") && !input.hasPrefix("[") && !["Stop, I'm safe now","Help me breathe","Send SOS now"].contains(input) {
+          let old = SkillDecision.decide(input,last:.Delhi,online:!offline,planner:row.id != "new-disabled",spent:row.id == "new-budget" ? 98 : 0,learned:false)
+          before = actual == "topic_none" && old.intent == .block ? "topic_none" : old.label
+          oldRoute = old.service.rawValue
+        }
+        let detail = [row.expected_intent,row.expected_route,before,oldRoute,prediction,actual,route].joined(separator:"|")
+        feed.emit("Check",row.id,detail,online:false,status:passed && OfflineIntent.router != nil ? "passed":"failed")
+        continue
+      }
       feed.emit("Check",row.id,"Expected " + row.expected_intent + " / " + row.expected_route + " · observed " + actual + " / " + route,
         online:false,ms:Int(Date().timeIntervalSince(start)*1000),status:passed ? "passed":"failed")
     }
@@ -350,7 +375,7 @@ extension Assistant {
       let result = OfflineIntent.assess(text)
       let us = Int((DispatchTime.now().uptimeNanoseconds-start)/1000)
       times.append(us)
-      let detected = direct || (OfflineIntent.shouldAsk(text,intent:Router.intent(text,last:city),result:result) && Topic.detect(text) == nil && Capture.match(text) == nil)
+      let detected = direct || SkillDecision.decide(text,last:city,online:false,planner:false,spent:0).checkIn
       if direct && expected { base += 1 }
       if detected && expected { found += 1 }
       if detected && !expected { falseAlerts += 1 }

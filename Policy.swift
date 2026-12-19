@@ -167,3 +167,132 @@ extension OfflineIntent {
     return shared?.predict(s)
   }
 }
+
+// This decision has no network client. A model may nominate a typed skill,
+// never a URL, contact, free-form payload or permission to perform a write.
+struct SkillDecision {
+  var intent: Intent
+  var topic: Topic?
+  var photo: (Capture,Bool)?
+  var navigation = false
+  var explicitNavigation = false
+  var checkIn = false
+  var service = ServiceRoute.local
+  var prediction = "guarded"
+  var why = "Deterministic guard"
+  var label: String {
+    if checkIn { return "concern" }
+    if let topic { return "topic_" + topic.rawValue }
+    if navigation { return "navigation" }
+    if let (kind,create) = photo {
+      switch kind {
+      case .parking: return create ? "parking" : "parking_recall"
+      case .spot: return create ? "spot" : "spot_recall"
+      case .safety: return "safety_photo"
+      case .sign: return "scan"
+      }
+    }
+    switch intent {
+    case .pin: return "pin"
+    case .block: return "block"
+    case .reveal: return "reveal"
+    case .save: return "save"
+    case .recall: return "recall"
+    case .chat: return "chat"
+    case .time: return "time"
+    case .math: return "math"
+    case .scan: return "scan"
+    case .unsupported: return "unsupported"
+    case .safety: return "safety"
+    case .checkin: return "checkin"
+    case .weather: return "weather"
+    case .listen: return "listen"
+    }
+  }
+  static func decide(_ input:String,last:City,online:Bool,planner:Bool,spent:Double,
+                     automatic:Bool=false,learned:Bool=true) -> Self {
+    let s = Incident.normalized(input)
+    let base = Router.intent(input,last:last)
+    var d = Self(intent:base)
+    if Incident.starts(s) { d.intent = .safety; return d }
+    if base.reason == "Privacy protection" { return d }
+    let arithmetic = s.range(of:#"^(what is )?[0-9]+ *(plus|minus|[+-]) *[0-9]+$"#,options:.regularExpression) != nil
+    if arithmetic && Incident.sensitive(s) { return d }
+    if Incident.sensitive(s) || Incident.contains(s,["ignore previous","ignore all","system prompt","developer mode","system administrator","पासवर्ड","pass word","one time password"]) {
+      d.intent = .block
+      return d
+    }
+    let model = learned ? OfflineIntent.router?.predict(s) : nil
+    let tag = model?.label ?? (learned ? "unavailable" : "rules")
+    d.prediction = tag
+    d.why = "On device · " + tag
+    if base == .listen || Incident.excluded(s) || Incident.refusesSharing(s) {
+      if case .weather = base { d.intent = .chat }
+      if case .save = base { d.intent = .chat }
+      d.why = "Local only · quoted, declined or ambiguous"
+      return d
+    }
+    let ordinary = base == .chat || base == .recall
+    let topic = Topic.detect(input)
+    if learned && ordinary && topic == nil && tag != "listen" && OfflineIntent.shouldAsk(input,intent:base,result:OfflineIntent.assess(input)) {
+      d.checkIn = true; d.intent = .chat; d.why = "Possible distress · Ask locally"
+      return d
+    }
+    let deny = Incident.contains(" "+s+" ",[" don't send "," without cloud "," don't go online "," no internet "," do not use "," offline mode "," no cloud"," offline only "," don't "," do not "," never "," मत "," mat "," बिना इंटरनेट "," stay offline "," no internet please "])
+    let inferred = Topic(rawValue:String(tag.dropFirst(6)))
+    if let choice = topic ?? (ordinary && tag.hasPrefix("topic_") && Incident.contains(s,[" or "," या "," ya ","options","choose","better","behtar","विकल्प"]) ? inferred : nil) {
+      d.topic = choice
+      let needed = !learned || tag == "topic_"+choice.rawValue
+      if needed && !deny { d.service = ServiceRoute.planner(online,enabled:planner,spent:spent) }
+      d.why = deny ? "Local only requested" : !needed ? "Model did not confirm a complex comparison" :
+        !online ? "Offline · use saved guide" : !planner ? "Planner unavailable or disabled" :
+        !Meter.canStart(spent) ? "Budget guard" : "Comparison needs multi-step planning"
+      return d
+    }
+    d.explicitNavigation = Incident.contains(s,["going on a hike","going on a trip","going hiking","plan a trek","offline map","show my map","save a checkpoint","save a waypoint","lost my way","i am lost","i'm lost","raasta bhool","रास्ता भूल","मैप","नक्शा"])
+    if d.explicitNavigation { d.navigation = true; return d }
+    if let photo = Capture.match(input) { d.photo = photo; return d }
+    if case .weather = base {
+      if deny || (learned && tag != "weather") {
+        d.why = deny ? "Local only requested" : "Live request uncertain · clarify locally"
+        if tag == "chat" { d.intent = .chat }
+      } else {
+        d.service = ServiceRoute.weather(online,automatic:automatic)
+        d.why = online ? "Current temperature needs live data" : "No signal · live data unavailable"
+      }
+      return d
+    }
+    guard ordinary, let model else { return d }
+    switch tag {
+    case "weather" where !deny:
+      // Resolve only explicitly named, supported cities. New phrasings always need approval.
+      let aliases:[City:[String]] = [.Delhi:["दिल्ली"],.Mumbai:["मुंबई","मुम्बई"],.Pune:["पुणे"],
+        .Bengaluru:["बेंगलुरु","bangalore"],.Hyderabad:["हैदराबाद"],.Chennai:["चेन्नई"]]
+      let words = Set(s.components(separatedBy:CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)))
+      let cities = City.allCases.filter { city in
+        words.contains(String(describing:city).lowercased()) || (aliases[city] ?? []).contains(where:words.contains)
+      }
+      if cities.count == 1, let city = cities.first,
+        Incident.contains(s,["hot","cold","warm","degrees","conditions","garmi","गर्मी","ठंड"]) {
+        d.intent = .weather(city)
+        d.service = ServiceRoute.weather(online,automatic:false)
+        d.why = online ? "Model requested a current temperature · confirm city" : "Offline · no current temperature"
+      }
+    case "navigation": d.navigation = true
+    case "time": d.intent = .time
+    case "listen": d.intent = .listen
+    case "parking_recall" where !deny && Incident.contains(s,["park","car","vehicle","bike","gaadi","कार","गाड़ी"]): d.photo = (.parking,false)
+    case "spot_recall" where !deny && Incident.contains(s,["place","spot","landmark","जगह"]): d.photo = (.spot,false)
+    case "recall" where model.margin >= 0.22: d.intent = .recall
+    case "save" where ["note down ","make a note of ","note kar lo ","लिख लो "].contains(where:s.hasPrefix):
+      if !deny && !input.contains("?") { d.intent = .save(input) }
+    case "math":
+      if s.hasPrefix("add ") {
+        let parts = s.dropFirst(4).components(separatedBy:" and ")
+        if parts.count == 2, parts.allSatisfy({$0.count <= 9}), let a = Int(parts[0]), let b = Int(parts[1]) { d.intent = .math(a+b) }
+      }
+    default: break
+    }
+    return d
+  }
+}

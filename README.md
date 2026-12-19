@@ -115,3 +115,13 @@ On the unlocked iPhone create a Shortcut named **Sidekick SOS** with three actio
 3. **Finish Sidekick SOS**
 
 Enable **Settings → Automatic SOS → Send via Sidekick SOS** after configuration. Start with a self-addressed test and allow iOS permission prompts. Sidekick opens the Shortcut once per eligible incident. The handoff expires after 90 seconds and includes fixed categories and optional coordinates. No computer is required once configured. Photos stay in the manual review path. Cancellation cannot retract a message already sent. Shortcut completion cannot confirm delivery. If the Shortcut fails, check Messages before retrying manually.
+
+## Comparing ML routing with rules
+
+In a Debug build use `--rubric-check`, then open **Offline evals → ML routing** on the desktop. Each row shows the expected skill and service, the rules baseline, the local prediction and the guarded result. Both paths share deterministic policy. The baseline disables learned inference. A proposed cloud request counts as a routing decision even when it would need approval. These tests do not spend money or measure delivery, generated answer quality or real network latency.
+
+The routing suite combines the existing 55 cases with 28 synthetic scenarios. These are regression fixtures used during development. A Hindi pursuit example also appears in safety training and is handled by the hard safety gate. Scores cover the whole decision including fallbacks, not standalone classifier accuracy. The demo assumes the planner is configured except in the disabled scenario. A physical device needs a working HTTPS SidekickPlannerURL and an enabled planner. The simulator can use the local development bridge.
+
+Run `python3 Dashboard/train_router.py` with NumPy to regenerate RouteModel.json. The phone runs quantized ridge weights for 20 labels. The separate threat and distress model remains a second signal. Strong predictions can suggest a new skill, but only explicit verified commands authorize writes or camera capture. Low-confidence predictions cannot nominate a cloud service. Emergency workflows, sensitive inputs and camera OCR use separate deterministic controls. The only conversational network payloads are typed preset cities or fixed planning topics and a language choice. Safety maps and a configured SOS handoff run separately.
+
+**Activity → Offline quality review** on iPhone aggregates five live turns per window. The desktop quality report recomputes available live history and has a separate synthetic demo. Team sharing is disabled.

@@ -13,6 +13,7 @@
 		2608D49482CFEC71DD7728AA /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = BBD9C779FF6DD71533FFC839 /* Fonts */; };
 		BEF9343735C14A4FAE2A3981 /* golden_dataset.json in Resources */ = {isa = PBXBuildFile; fileRef = 77A243B500A84C448F91043A /* golden_dataset.json */; };
 		ADF9343735C14A4FAE2A3981 /* IntentModel.json in Resources */ = {isa = PBXBuildFile; fileRef = 42A243B500A84C448F91043A /* IntentModel.json */; };
+		A111343735C14A4FAE2A3981 /* RouteModel.json in Resources */ = {isa = PBXBuildFile; fileRef = B22243B500A84C448F91043A /* RouteModel.json */; };
 		536EBD02577F4936840C0AAA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 094FF9727A37477582B3E7AA /* Assets.xcassets */; };
 		37DD52C439C3489E833DED11 /* Prompts in Resources */ = {isa = PBXBuildFile; fileRef = 436B4124013D4523AC984F2D /* Prompts */; };
 		35440B5F80DA5FAF4736691E /* Trail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8983C32C464531BE6691A7EC /* Trail.swift */; };
@@ -87,6 +88,7 @@
 		BBD9C779FF6DD71533FFC839 /* Fonts */ = {isa = PBXFileReference; includeInIndex = 1; path = Fonts; sourceTree = "<group>"; };
 		77A243B500A84C448F91043A /* golden_dataset.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; path = Dashboard/golden_dataset.json; sourceTree = "<group>"; };
 		42A243B500A84C448F91043A /* IntentModel.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; path = IntentModel.json; sourceTree = "<group>"; };
+		B22243B500A84C448F91043A /* RouteModel.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; path = RouteModel.json; sourceTree = "<group>"; };
 		094FF9727A37477582B3E7AA /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		436B4124013D4523AC984F2D /* Prompts */ = {isa = PBXFileReference; includeInIndex = 1; path = Prompts; sourceTree = "<group>"; };
 		C0D1421DEDBF902E4AE5C326 /* SpeechBridge.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = SpeechBridge.h; sourceTree = "<group>"; };
@@ -139,6 +141,7 @@
 				BBD9C779FF6DD71533FFC839 /* Fonts */,
 				77A243B500A84C448F91043A /* golden_dataset.json */,
 				42A243B500A84C448F91043A /* IntentModel.json */,
+				B22243B500A84C448F91043A /* RouteModel.json */,
 				094FF9727A37477582B3E7AA /* Assets.xcassets */,
 				436B4124013D4523AC984F2D /* Prompts */,
 				2C60346C09E05100D85E80CC /* LocalModel.swift */,
@@ -227,6 +230,7 @@
 				2608D49482CFEC71DD7728AA /* Fonts in Resources */,
 				BEF9343735C14A4FAE2A3981 /* golden_dataset.json in Resources */,
 				ADF9343735C14A4FAE2A3981 /* IntentModel.json in Resources */,
+				A111343735C14A4FAE2A3981 /* RouteModel.json in Resources */,
 				536EBD02577F4936840C0AAA /* Assets.xcassets in Resources */,
 				37DD52C439C3489E833DED11 /* Prompts in Resources */,
 				5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */,
