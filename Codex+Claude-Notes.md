@@ -6,6 +6,10 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Wake phrase recognition
+
+- Narrow offline second pass for close standalone invocations. Requires an exact wake-only retry. Mac synthetic English Whisper probe improved from 6/14 to 9/14, leaving 5 misses. This is an offline probe, not microphone accuracy.
+
 ### Codex · Pause and safety guidance
 
 - Pause returns to wake standby in Talk and Safety, including spoken pause. Mic off and “stop listening” disable the mic. Kept the requested wake gate with visible feedback for misses. Speech callbacks report completion, cancellation and withheld replies.

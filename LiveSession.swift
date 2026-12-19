@@ -358,6 +358,10 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
     check("Safety pause keeps wake listener",!safetyActive && wakeArmed && live)
     await acceptSpeech("Hey Sidekick, what time is it?",quiet:true)
     check("New command after safety pause",!safetyActive && !wakeArmed && turns.last?.decision.contains(Intent.time.reason) == true)
+    check("Close standalone greeting can be verified",OfflineSpeech.nearInvocation("Hay side cake") && OfflineSpeech.nearInvocation("Hey SideKig"))
+    for negative in ["Hey Simon","Hey Siri","a sidekick","Who’s like it?","Peace out kids","Hey side kig send SOS","Hey side cake I feel unsafe","hey psychic"] {
+      check("Reject weak invocation "+negative,!OfflineSpeech.nearInvocation(negative))
+    }
     await streamChecks(check)
     check("No cloud turns",db.logs.allSatisfy { !$0.isCloud })
     feed.emit("Run","Complete","Microphone, playback, capture, notifications and dispatch excluded",online:false)

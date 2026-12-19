@@ -5,6 +5,10 @@ actor OfflineSpeech {
   static let shared = OfflineSpeech()
   private var ctx: UnsafeMutableRawPointer?
   private var cpu: UnsafeMutableRawPointer?
+  nonisolated static func nearInvocation(_ transcript:String) -> Bool {
+    let compact = SpeechQuality.words(transcript).joined()
+    return compact.range(of:#"^(?:h[ae]y(?:side|site|sci|sai)(?:kick|kik|kit|kig|cake|kicks|kickh)|हे(?:साइड|साईड)(?:किक|किट))$"#,options:.regularExpression) != nil
+  }
   func warm() {
     if ctx == nil {
       guard let path = Bundle.main.path(forResource: "ggml-small-q5_1", ofType: "bin") else {
@@ -44,6 +48,10 @@ actor OfflineSpeech {
     guard let first = transcribe(samples) else { return nil }
     if waiting {
       if VoiceCommand.wake(first) != nil { return first }
+      // A near match may open listening only. Reject commands and unrelated
+      // speech even when the contextual pass invents a perfect invocation.
+      if Self.nearInvocation(first), let second = transcribe(samples,wake:true),
+         VoiceCommand.wake(second) == "" { return "Hey Sidekick" }
       // An incomplete wake word needs corroboration. Only a read-only clock
       // query may follow a weak match. Never recover a write from a retry.
       let near = #"(?i)^(?:h[ae]y[ ,.-]*side|hey[ ,.-]*site)[ ,.!?-]+"#
