@@ -6,6 +6,10 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Phone map draft
+
+- Talk → Map + Messages or “send my location” uses a current Core Location fix, independent of offline map downloads. Safety uses the current incident. Apple Maps link in the system composer, manual Send. Confirmed draft + composer opened on iPhone Air. No location in traces. Debug self-test recipient prefills for one hour only, then ignored and removed on next use.
+
 ### Codex · Submission preview
 
 - Simulator Debug `--metro-preview` runs synthetic speech, offline recall, incident and local draft. Nine checks passed. Reproduce with `bash Dashboard/metro-preview.sh SIMULATOR_UDID`. Inspect `http://127.0.0.1:8768/#metro`. Camera and signal simulated, no send.

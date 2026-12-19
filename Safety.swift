@@ -73,6 +73,10 @@ struct Checkpoint: Codable, Identifiable {
       format: "%.5f, %.5f (±%.0f m)", locale: Locale(identifier: "en_US_POSIX"), latitude,
       longitude, accuracy)
   }
+  var mapURL: String {
+    String(format:"https://maps.apple.com/?ll=%.6f,%.6f&q=Sidekick%%20location",
+           locale:Locale(identifier:"en_US_POSIX"),latitude,longitude)
+  }
   func distance(_ fix: CLLocation) -> Int {
     Int(CLLocation(latitude: latitude, longitude: longitude).distance(from: fix))
   }
@@ -237,7 +241,7 @@ struct Incident: Codable, Identifiable {
     distressed = distressed || Self.panic(s)
     let redacted = Self.sensitive(s)
     if !redacted {
-      if Self.contains(s, ["at the station","metro station","gate number","platform ","at gate","near gate","स्टेशन","प्लेटफॉर्म","गेट"]) {
+      if Self.contains(s, ["at the station","metro station","gate ","platform ","entrance ","bus stop","landmark is","outside the ","near the ","next to the ","at the metro","main entrance","स्टेशन","प्लेटफॉर्म","गेट"]) {
         hasLandmark = true
         landmark = String(raw.prefix(140))
       }
@@ -329,7 +333,7 @@ struct Incident: Codable, Identifiable {
     }
     if urgent { text += " I may be in immediate danger." }
     if location, let p = points.last {
-      text += " Last location at \(p.date.formatted()): \(p.coordinates)."
+      text += "\nLast location at \(p.date.formatted()) (±\(Int(p.accuracy)) m)\n\(p.mapURL)"
     }
     return text
   }
@@ -393,6 +397,72 @@ struct MessagesSheet: UIViewControllerRepresentable {
 }
 
 @MainActor extension Assistant {
+  // Only the system composer sees the coordinates. No auto-send, geocoder or transcript.
+  func openMapMessage(incident: UUID? = nil) {
+    guard !isRehearsal, outgoingSOS == nil, !reviewSOS, !preparingMap else { return }
+    guard MFMessageComposeViewController.canSendText() else {
+      error = "Messages is unavailable. Nothing was sent."
+      return
+    }
+    voice.stop()
+    voice.hush()
+    preparingMap = true
+    signalRoute("On device","Getting a location for Messages")
+    func present(_ location: CLLocation?) {
+      preparingMap = false
+      guard outgoingSOS == nil, !reviewSOS else { return }
+      let body: String
+      if let incident {
+        guard var item = book.current, item.id == incident, !item.paused,
+              item.sharingBlocked != true, !item.handedOff else { return }
+        if let location {
+          item.points.append(Checkpoint(location))
+          book.update(item)
+          saveSafety()
+        }
+        body = item.message(location:true)
+      } else {
+        guard let location else {
+          error = "No GPS fix. Allow location while using Sidekick and try Map + Messages again."
+          feed.emit("Guard","No location fix","No draft created",online:connected,status:"failed")
+          return
+        }
+        let pin = Checkpoint(location)
+        body = "SIDEKICK DEMO · No emergency. My current location (±\(Int(pin.accuracy)) m)\n\(pin.mapURL)"
+      }
+      guard UIApplication.shared.applicationState == .active else {
+        error = "Return to Sidekick and try Map + Messages again."
+        return
+      }
+      let linked = body.contains("https://maps.apple.com/")
+      signalRoute("Messages",linked ? "Map link · awaiting Send" : "No GPS fix · text only")
+      outgoingSOS = SOSDraft(body:body,image:nil,recipient:incident == nil ? mapTestRecipient : "")
+      feed.emit("Guard","Messages draft",linked ? "Apple Maps link included · no dispatch" : "No map available · no dispatch",online:connected)
+    }
+    if let incident, let saved = book.current, saved.id == incident, let pin = saved.points.last, abs(pin.date.timeIntervalSinceNow) < 45 {
+      present(nil)
+    } else if album.waiting {
+      Task { @MainActor in
+        for _ in 0..<40 where album.waiting { try? await Task.sleep(for:.milliseconds(100)) }
+        present(album.waiting ? nil : album.fix)
+      }
+    } else {
+      album.locate { point in
+        Task { @MainActor in
+          for _ in 0..<20 where UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for:.milliseconds(100)) }
+          guard self.preparingMap else { return }
+          present(point)
+        }
+      }
+      if incident != nil {
+        Task { @MainActor in
+          try? await Task.sleep(for:.seconds(3))
+          if preparingMap && book.current?.id == incident { present(nil) }
+        }
+      }
+    }
+  }
+
   func safetyTurn(_ text: String, begin: Bool = false, fromSpeech: Bool = false) {
     let start = Date()
     voice.stop()
@@ -470,7 +540,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
       if !isRehearsal && !blocked {
         if MFMessageComposeViewController.canSendText() {
           signalRoute("Messages","SOS draft · recipient and Send required")
-          outgoingSOS = SOSDraft(body:incident.message(location:false),image:nil,recipient:"")
+          openMapMessage(incident:incident.id)
           safetyPrompt = tr("Choose your trusted contact and tap Send. Nothing has been sent yet.","अपना संपर्क चुनकर भेजें। अभी संदेश नहीं गया है।","Contact chuno aur Send dabao. Abhi message nahi gaya.")
         } else {
           safetyPrompt = "Messages is unavailable. Nothing was sent."
@@ -484,7 +554,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
       }
       if book.speak || manualSpeech || Voice.privateOutput { voice.say(safetyPrompt, locale) }
     }
-    if first && book.autoMaps { mark(incident.id, downloadMap: true) }
+    if first && !isRehearsal && !preparingMap && (book.autoMaps || book.sharePoint == true) { mark(incident.id, downloadMap:book.autoMaps) }
   }
   func messageOutcome(_ result: MessageComposeResult, id: UUID) {
     guard let i = book.incidents.firstIndex(where: { $0.id == id }) else { return }
@@ -611,6 +681,9 @@ struct SafetyRoom: View {
                 }
               }
             }
+            Button { a.openMapMessage(incident:item.id) } label: {
+              Label(a.preparingMap ? "Locating…" : "Map + Messages",systemImage:"map.fill")
+            }.disabled(a.preparingMap || item.sharingBlocked == true || item.handedOff).foregroundStyle(Color.lime)
             if let landmark = item.landmark {
               Label(landmark, systemImage: "mappin.and.ellipse").font(.caption).foregroundStyle(Color.lime)
             }

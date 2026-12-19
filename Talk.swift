@@ -80,6 +80,17 @@ struct Talk: View {
           ).background(Color.panel, in: Circle())
         }.accessibilityLabel(a.db.speak ? "Mute replies" : "Speak replies")
       }.buttonStyle(Tactile()).padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
+      Button { a.openMapMessage() } label: {
+        Label(a.preparingMap ? "Getting location…" : "Map + Messages",systemImage:"location.fill")
+          .font(.studio(14)).foregroundStyle(Color.lime).frame(maxWidth:.infinity,minHeight:40)
+      }.disabled(a.preparingMap)
+      .sheet(item:$a.outgoingSOS) { packet in
+        MessagesSheet(draft:packet) { result in
+          a.outgoingSOS = nil
+          a.signalRoute("Messages",result == .sent ? "Submitted · delivery unverified" : "No confirmed send")
+          a.armAutomatically()
+        }.onAppear { a.feed.emit("Guard","Composer opened","Map draft · awaiting user",online:a.connected) }
+      }
       if a.live {
         LiveBar(a:a,v:v).padding(.horizontal,20)
         if a.wakeArmed {

@@ -64,6 +64,18 @@ struct Turn: Identifiable {
   @Published var safetySpeech = false
   @Published var safetyPrompt = ""
   @Published var outgoingSOS: SOSDraft?
+  @Published var preparingMap = false
+  var mapTestRecipient:String {
+    #if DEBUG
+    let file = URL.documentsDirectory.appendingPathComponent("map-demo-recipient.txt")
+    if let date = try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+       abs(date.timeIntervalSinceNow) < 3600,
+       let number = try? String(contentsOf:file,encoding:.utf8),
+       number.range(of:#"^\+91[6-9][0-9]{9}$"#,options:.regularExpression) != nil { return number }
+    try? FileManager.default.removeItem(at:file)
+    #endif
+    return ""
+  }
   @Published var reviewSOS = false
   var manualSpeech = false
   var handsFreeSafety = false
@@ -327,6 +339,11 @@ struct Turn: Identifiable {
     if confirm && !safetyActive {
       traceSentence(s,skill:"Safety",emergency:true,reason:"Safety check confirmed locally")
       safetyTurn("I feel unsafe",begin:true,fromSpeech:spoken)
+      return
+    }
+    if !isRehearsal && ["send my location","share my location","send my landmark","open messages with my location","map and messages","send sos with my location","meri location bhejo","मेरी लोकेशन भेजो"].contains(Incident.normalized(s)) {
+      traceSentence(s,skill:"Map draft",emergency:safetyActive,reason:"Location link · review in Messages")
+      openMapMessage(incident:safetyActive ? book.current?.id : nil)
       return
     }
     let localIntent = Router.intent(s,last:city)
@@ -677,6 +694,11 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--map-draft") {
+            try? await Task.sleep(for:.milliseconds(700))
+            a.openMapMessage()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--delivery-check") {
             let file = URL.documentsDirectory.appendingPathComponent("demo-recipient.txt")
             guard a.isRehearsal, let recipient = try? String(contentsOf:file,encoding:.utf8),

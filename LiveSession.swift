@@ -84,7 +84,7 @@ enum VoiceCommand {
           self.voice.resetInput()
           self.feed.emit("Speech","Audio recovery","Input stream stopped",online:self.connected)
         }
-        let paused = self.busy || self.reviewSOS || self.outgoingSOS != nil || self.showTrail || self.album.camera != nil ||
+        let paused = self.busy || self.reviewSOS || self.preparingMap || self.outgoingSOS != nil || self.showTrail || self.album.camera != nil ||
           self.album.selection != nil || self.showPin || UIApplication.shared.applicationState == .inactive
         if paused || self.voice.listening || self.voice.decoding || (self.voice.speaking && !Voice.privateOutput) {
           if !self.voice.listening && !self.voice.decoding { self.liveStatus = self.voice.speaking ? "Speaking · listening resumes automatically" : "Live · waiting" }
@@ -94,7 +94,7 @@ enum VoiceCommand {
         // Avoid picking up the end of the assistant's own reply on speaker.
         if !Voice.privateOutput && !self.wakeArmed { try? await Task.sleep(for:.milliseconds(150)) }
         guard self.liveToken == id, !Task.isCancelled else { break }
-        if self.busy || self.reviewSOS || self.outgoingSOS != nil || self.showTrail || self.album.camera != nil || self.album.selection != nil || self.showPin || UIApplication.shared.applicationState == .inactive || (self.voice.speaking && !Voice.privateOutput) { continue }
+        if self.busy || self.reviewSOS || self.preparingMap || self.outgoingSOS != nil || self.showTrail || self.album.camera != nil || self.album.selection != nil || self.showPin || UIApplication.shared.applicationState == .inactive || (self.voice.speaking && !Voice.privateOutput) { continue }
         do {
           self.liveStatus = self.wakeArmed ? "Say “Hey Sidekick”" : "Listening · pause to send"
           self.voice.waitingForWake = self.wakeArmed
@@ -120,7 +120,7 @@ enum VoiceCommand {
   }
 
   func acceptSpeech(_ line:String,quiet:Bool = false) async {
-    guard !busy,!reviewSOS,outgoingSOS == nil,!showTrail,album.camera == nil,album.selection == nil,!showPin else { return }
+    guard !busy,!reviewSOS,!preparingMap,outgoingSOS == nil,!showTrail,album.camera == nil,album.selection == nil,!showPin else { return }
     let command = VoiceCommand.wake(line)
     if wakeArmed && command == nil { voice.voiceDraft = nil; return }
     if !isRehearsal && UIApplication.shared.applicationState != .active {
