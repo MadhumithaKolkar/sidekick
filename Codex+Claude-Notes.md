@@ -6,6 +6,10 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · GitHub documentation
+
+- README opens with the two metro screenshots. [Engineering notes](docs/architecture.md) and six Mermaid diagrams trace voice, routing, local state and SOS. See [the evaluation guide](docs/evaluations.md) for fixtures, device checks, privacy, cost assumptions and Shortcut setup. Documentation describes committed app behavior only.
+
 ### Codex · Phone map draft
 
 - Talk → Map + Messages or “send my location” uses a current Core Location fix, independent of offline map downloads. Safety uses the current incident. Apple Maps link in the system composer, manual Send. Confirmed draft + composer opened on iPhone Air. No location in traces. Debug self-test recipient prefills for one hour only, then ignored and removed on next use.
