@@ -24,5 +24,5 @@ if [ ! -d Vendor/whisper.xcframework ]; then
  unzip -qo "$whisper" -d build/vendor/whisper
  cp -R build/vendor/whisper/build-apple/whisper.xcframework Vendor/
 fi
-[ -f Vendor/ggml-base.bin ] || curl -fL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin -o Vendor/ggml-base.bin
-echo "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  Vendor/ggml-base.bin" | shasum -a 256 -c -
+[ -f Vendor/ggml-small-q5_1.bin ] || curl -fL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin -o Vendor/ggml-small-q5_1.bin
+echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  Vendor/ggml-small-q5_1.bin" | shasum -a 256 -c -

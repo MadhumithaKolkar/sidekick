@@ -20,7 +20,7 @@ int sk_speech_decode(void *context,const float *audio,int count,const char *lang
     p.temperature_inc=0;
     p.greedy.best_of=1;
     p.language=language;
-    if (strcmp(language,"hi")==0) p.initial_prompt="नमस्ते। यह हिंदी और English की बातचीत है।";
+    if (strcmp(language,"hi")==0) p.initial_prompt="नमस्कार, आप कैसे हैं? मैं ठीक हूँ। आज का दिन अच्छा है।";
     if(whisper_full(context,p,audio,count)!=0 || whisper_full_n_segments(context)<1)return -1;
     const char *text=whisper_full_get_segment_text(context,0);
     if(!text || strlen(text)>=capacity)return -1;

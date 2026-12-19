@@ -20,7 +20,7 @@ struct EvaluationEvent: Codable {
     let entry = EvaluationEvent(
       id: UUID().uuidString, run: run, suite: suite, time: Date().timeIntervalSince1970,
       step: index, kind: kind, action: action, reason: reason, online: online,
-      route: remote ? "Cloud" : "Device", ms: ms, status: status, costPaise: cost)
+      route: remote ? "Cloud" : "Local", ms: ms, status: status, costPaise: cost)
     do {
       if index == 1 {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -55,7 +55,7 @@ extension Intent {
     case .safety: return "Safety assessment"
     case .weather: return "Live weather"
     case .math: return "Calculate"
-    case .time: return "Device clock"
+    case .time: return "Local clock"
     case .scan: return "Camera text"
     case .checkin: return "Check-in"
     case .chat: return "Conversation"

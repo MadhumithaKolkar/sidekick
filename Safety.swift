@@ -138,11 +138,12 @@ struct Incident: Codable, Identifiable {
     {
       return false
     }
-    return panic(s) || pursuit(s) || urgentRisk(s)
+    return panic(s) || pursuit(s) || urgentRisk(s) || SpeechQuality.alarm(s)
       || contains(
         s,
         [
-          "i feel unsafe", "i'm unsafe", "i am unsafe", "i don't feel safe", "i do not feel safe",
+          "i feel unsafe", "someone is chasing me", "i'm unsafe", "i am unsafe",
+          "i don't feel safe", "i do not feel safe",
           "i am not safe", "i'm not safe", "harassing me", "being harassed", "i need help",
           "mujhe unsafe", "safe nahi", "सुरक्षित नहीं", "असुरक्षित", "डर लग", "सुरक्षा चाहिए",
         ])
@@ -191,7 +192,7 @@ struct Incident: Codable, Identifiable {
     }
     if first {
       if urgent { step = .location }
-    } else if !redacted || urgent {
+    } else if !redacted {
       advance()
     }
     if followed && step == .threat { advance() }
@@ -320,7 +321,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
     }
     if incident.paused {
       feed.emit("Turn", "Safety paused", "No message sent", online: connected, ms: 0)
-      db.logs.append(Log(route: "Device · Pause", ms: 0))
+      db.logs.append(Log(route: "Local · Pause", ms: 0))
       persist()
       pauseSafety()
       return
@@ -328,7 +329,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
     let blocked = Incident.sensitive(Incident.normalized(text))
     safetyNotice =
       blocked ? "Private details withheld. Give a landmark without codes or long numbers." : ""
-    let route = Log(route: "Device · Safety", ms: Int(Date().timeIntervalSince(start) * 1000))
+    let route = Log(route: "Local · Safety", ms: Int(Date().timeIntervalSince(start) * 1000))
     db.logs.append(route)
     feed.emit(
       "Turn", first ? "Safety started" : "Safety follow-up",
@@ -555,6 +556,38 @@ struct SafetyRoom: View {
     }
   }
 }
+#if DEBUG
+struct DemoMessage: ViewModifier {
+  @State private var draft: SOSDraft?
+  let feed: EvaluationFeed
+  func body(content: Content) -> some View {
+    content.task {
+      guard ProcessInfo.processInfo.arguments.contains("--sms-demo") else { return }
+      let file = URL.documentsDirectory.appending(path: "demo-recipient.txt")
+      guard let value = try? String(contentsOf: file, encoding: .utf8) else { return }
+      try? FileManager.default.removeItem(at: file)
+      let number = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard number.range(of: #"^\+91[6-9][0-9]{9}$"#, options: .regularExpression) != nil,
+            MFMessageComposeViewController.canSendText() else {
+        feed.emit("Guard", "Demo unavailable", "Check recipient or Messages availability", online: false)
+        return
+      }
+      try? await Task.sleep(for: .milliseconds(650))
+      guard !Task.isCancelled else { return }
+      draft = SOSDraft(body: "SIDEKICK TEST ONLY. No emergency. Demo scenario: I feel unsafe near a metro exit. Please check in by text. No action needed.", image: nil, recipient: number)
+    }.sheet(item: $draft) { packet in
+      MessagesSheet(draft: packet) { result in
+        draft = nil
+        feed.emit("Safety", "Messages demo", result == .sent ? "Submitted, delivery unverified" :
+          result == .cancelled ? "Cancelled" : "Failed", online: false)
+      }.onAppear {
+        feed.emit("Guard", "Test draft presented", "Synthetic text only · awaiting Send", online: false)
+      }
+    }
+  }
+}
+#endif
+
 struct SOSReview: View {
   @ObservedObject var a: Assistant
   let item: Incident

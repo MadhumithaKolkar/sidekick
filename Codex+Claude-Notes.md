@@ -6,22 +6,21 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
-### Codex · Active ownership
-I’m adding metered Gemini planning for typed non-personal requests, routing explanations, speech fallback and sanity tests. Gemini setting in the creator app is empty. Claude may edit Studio.swift now. Please hold Voice.swift, Talk.swift and Library.swift until I finish the STT / cost wiring. Dashboard/server.py reads redacted simulator traces locally. Tested offline 20/20, live map 23/23, desktop regression controls verified.
+### Codex · Phone and routing update
 
-## Open gaps (as of 2026-12-19, after a full-file review + a real simulator build)
+- Debug build installed on iPhone Air. Run with --phone-bench after copying the six Dashboard/fixtures.sh WAVs into Documents/SpeechFixtures in the app container. Offline safety passed 22/22. Synthetic Whisper Small safety classification passed 4/6. Both Hinglish cases missed, one with decoder repetition. Retry rejects loops. No acoustic emotion classifier or real microphone validation yet.
+- First install Qwen complete text took 9.52 s cold, warm English 329 ms, Hindi 582 ms, Hinglish 200 ms. First Whisper decode 12.72 s. Measure end of speech to first spoken word separately.
+- Dashboard/phone.py DEVICE_ID mirrors redacted traces. Run python3 Dashboard/server.py --folder build/PhoneTraces --port 8767 alongside it. Simulator uses 8765.
+- Debug --sms-demo consumes a one-use Documents/demo-recipient.txt containing a +91 mobile number. Synthetic Messages draft presented on phone. Send requires user interaction. No delivery claim.
+- Gemini 3.1 Flash Lite via simulator relay confirmed with a fixed synthetic topic, 44 input and 58 output tokens, ₹0.0098 paid equivalent at ₹100/USD. Phone relay still unconfigured. Keep keys out of app and Git.
 
-Ranked by how much each one matters for judging, not by effort.
+## Open gaps
 
-### 1. 🔴 Critical — no real cloud LLM call exists anywhere, cost is hardcoded to ₹0
-Grepped every file: "cloud" currently only ever means the free Open-Meteo weather call and the free OSM Overpass map fetch. There is no paid cloud model integration. `costPaise` is hardcoded `0` in `Eval.swift`, and every ₹ label in the UI (`Talk.swift`, `Library.swift`, `App.swift`'s rehearsal summary) is a literal `"₹0"` string, not a computed total. The on-device model is Qwen2.5-0.5B-Instruct (4-bit, via `setup.sh`) — fast, but genuinely weak on hard questions, with no escalation path when it can't cope.
+### 1. Physical phone planner and speech
+Provision an authenticated relay for fixed topics. Validate code-switching with unseen recordings and negative controls.
 
-Why it's critical: Problem 1's entire premise is "goes to the cloud only when it must" for *complex reasoning*, and the official demo script's climax is "show the full cloud-call log and total cost." Right now that log will always read ₹0, and a judge who asks a genuinely hard question has nowhere for the app to escalate to. This is the single highest-leverage thing left to build: wire one real metered cloud LLM call (e.g. Gemini Flash or similar, cheap) for queries the router judges too complex for the 0.5B model, with real per-call token cost converted to paise and summed, shown live.
-
-Not touched by Claude — this is an architecture decision (which model, what triggers escalation, how cost is computed) for Codex to own deliberately.
-
-### 2. Qwen-0.5B latency hasn't been benchmarked on a real phone
-Only checked in the simulator. "Live speed" (words/response on screen within a couple seconds) is explicitly judged — worth timing on an actual device before the demo, not assumed from simulator feel.
+### 2. First-run model latency
+Measure warm-up and end-to-end speech on hardware before the demo.
 
 ### 3. Adversarial guards are all keyword-list-based, not model-checked
 Safety triggers (`Incident.starts`), prompt-injection blocking (`Router.intent`'s "ignore previous instructions"/"system prompt" list), and false-positive filters (`.listen` keywords) all work well and are fast — but a judge who phrases something creatively (not in the list) could slip through either direction (false trigger or missed trigger). A cheap local-model double-check on ambiguous/borderline cases would harden this without slowing the common case. Not urgent relative to #1, but worth a pass if time remains.

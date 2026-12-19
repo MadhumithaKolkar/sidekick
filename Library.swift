@@ -116,7 +116,7 @@ struct Library: View {
       Text("Routing history").eyebrow()
       Picker("Filter", selection: $filter) {
         Text("All").tag(0)
-        Text("Device").tag(1)
+        Text("Local").tag(1)
         Text("Cloud").tag(2)
       }.pickerStyle(.segmented)
       let logs = a.db.logs.reversed().filter {
@@ -174,6 +174,11 @@ struct Library: View {
           ForEach(["English", "Hindi", "Hinglish"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented)
         Toggle("Use Whisper for English", isOn: $useWhisper)
+        Toggle("Speak safety prompts", isOn: $a.book.speak).onChange(of: a.book.speak) {
+          a.saveSafety()
+        }
+        Text("Off by default for discretion. Turn on if speaking aloud is safe.").font(.caption)
+          .foregroundStyle(Color.muted)
         Toggle("Speak replies", isOn: $a.db.speak)
         Divider()
         Toggle("Warm acknowledgments", isOn: $a.db.warm)

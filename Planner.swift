@@ -88,7 +88,7 @@ extension Log {
     let start = Date()
     var result = topic.local
     var decision = connected ? "Local planning guide" : "Offline guide"
-    var route = "Device · Guide"
+    var route = "Local · Guide"
     var charge = 0.0
     var failed = false
     var cloud = false

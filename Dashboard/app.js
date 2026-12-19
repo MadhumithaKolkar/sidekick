@@ -12,7 +12,7 @@ const id=r=>r[0].run;
 const current=()=>runs.find(r=>id(r)===active);
 const cost=r=>'₹'+(r.reduce((s,t)=>s+t.costPaise,0)/100).toFixed(3);
 const latency=l=>l==null?'—':l+' ms';
-const p95=r=>{let ms=turns(r).filter(t=>t.route==='Device' && t.ms!=null && t.action!=='Safety paused').map(t=>t.ms).sort((a,b)=>a-b);return ms[Math.ceil(.95*ms.length)-1]};
+const p95=r=>{let ms=turns(r).filter(t=>t.route!=='Cloud' && t.ms!=null && t.action!=='Safety paused').map(t=>t.ms).sort((a,b)=>a-b);return ms[Math.ceil(.95*ms.length)-1]};
 const metric=(key,value,caption)=>'<article><div class="small">'+esc(key)+'</div><strong>'+esc(value)+'</strong><div class="sub">'+esc(caption)+'</div></article>';
 const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>':'<div class="empty">No matching events in this run.</div>';
 const pill=(s,type='')=>'<span class="pill '+type+'">'+esc(s)+'</span>';
@@ -27,7 +27,7 @@ function show(){
  let tests=checks(r),calls=cloud(r),timeline=r.filter(t=>['Map','Turn'].includes(t.kind));
  let done=r.some(t=>t.action==='Complete');
  $('metrics').innerHTML=(tests.length?metric('Checks passed',passes(r)+' / '+tests.length,done?'Completed test run':'Running assertions'):metric('Turns',turns(r).length,'Observed · unscored'))+
- metric('On device',turns(r).filter(t=>t.route==='Device').length+' / '+turns(r).length,'Conversation turns')+
+ metric('On device',turns(r).filter(t=>t.route!=='Cloud').length+' / '+turns(r).length,'Conversation turns')+
  metric('Local p95',latency(p95(r)),'Timed turns · excludes speech')+
  metric('Est. cost',cost(r),calls.length+' cloud call'+(calls.length===1?'':'s')+' · ₹1 target');
  const max=Math.max(1,...timeline.map(t=>t.ms||0));

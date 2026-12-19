@@ -4,9 +4,16 @@ import Network
 import SwiftUI
 
 @main struct SidekickApp: App {
+  #if DEBUG
+  private let demoFeed = EvaluationFeed(test: true)
+  #endif
   var body: some Scene {
     WindowGroup {
-      Home().task {
+      Home()
+        #if DEBUG
+        .modifier(DemoMessage(feed: demoFeed))
+        #endif
+        .task {
         #if targetEnvironment(simulator)
           if ProcessInfo.processInfo.arguments.contains("--rehearse") {
             await Assistant(test: true).rehearse()
@@ -65,7 +72,7 @@ struct Turn: Identifiable {
             answer: point == nil
               ? "Saved on this phone without a location."
               : "Photo and location saved on this phone.", decision: "On device · Photo memory"))
-        db.logs.append(Log(route: "Device · Photo", ms: 0))
+        db.logs.append(Log(route: "Local · Photo", ms: 0))
         persist()
       } catch { self.error = "Couldn’t save this photo." }
     }
@@ -193,7 +200,7 @@ struct Turn: Identifiable {
           ? "No text detected. Try brighter light." : "The sign reads\n“\(text)”",
         decision: "On device · Read text only"
       ))
-    db.logs.append(Log(route: "Device · OCR", ms: 0))
+    db.logs.append(Log(route: "Local · OCR", ms: 0))
     persist()
   }
   func submit(quiet: Bool = false) async {
@@ -209,7 +216,7 @@ struct Turn: Identifiable {
     }
     let submitted = Date()
     var start = submitted
-    var route = "Device"
+    var route = "Local"
     var reply = ""
     var label = s
     var silent = false
@@ -240,7 +247,7 @@ struct Turn: Identifiable {
       showTrail = true
       feed.emit(
         "Turn", "Trip preparation", "Offer offline map and return points", online: connected)
-      db.logs.append(Log(route: "Device · Trip", ms: 0))
+      db.logs.append(Log(route: "Local · Trip", ms: 0))
       persist()
       return
     }
@@ -262,7 +269,7 @@ struct Turn: Identifiable {
           "I don’t have a saved photo for that.", "इसकी कोई फ़ोटो नहीं है।", "Iski photo nahi hai.")
       }
       turns.append(Turn(input: s, answer: answer, decision: "On device · Camera"))
-      db.logs.append(Log(route: "Device · Camera", ms: Int(Date().timeIntervalSince(start) * 1000)))
+      db.logs.append(Log(route: "Local · Camera", ms: Int(Date().timeIntervalSince(start) * 1000)))
       persist()
       return
     }
@@ -394,7 +401,7 @@ struct Turn: Identifiable {
         reason = "Greeting"
         break
       }
-      route = "Device · Qwen"
+      route = "Local · Qwen"
       reason = "Local conversation"
       if let text = await LocalModel.shared.respond(s, language: db.language, history: chatHistory)
       {
@@ -498,6 +505,14 @@ struct Home: View {
         await a.submit()
       }
       .task {
+        #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--phone-bench") {
+            await Assistant(test: true).benchModel()
+            await Assistant(test: true).runSuite(liveMap: false)
+            await Assistant(test: true).audioTests()
+            return
+          }
+        #endif
         #if DEBUG && targetEnvironment(simulator)
           let folder = a.feed.directory
           try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -527,10 +542,15 @@ struct Home: View {
           }
           while !Task.isCancelled {
             if let mode = try? String(contentsOf: request, encoding: .utf8),
-              ["offline", "map", "audio"].contains(mode), !a.safetyActive, !a.voice.listening, !a.busy
+              ["offline", "map", "audio"].contains(mode), !a.safetyActive, !a.voice.listening,
+              !a.busy
             {
               try? FileManager.default.removeItem(at: request)
-              if mode=="audio"{await Assistant(test:true).audioTests()}else{await Assistant(test: true).runSuite(liveMap: mode == "map")}
+              if mode == "audio" {
+                await Assistant(test: true).audioTests()
+              } else {
+                await Assistant(test: true).runSuite(liveMap: mode == "map")
+              }
             }
             try? await Task.sleep(for: .milliseconds(400))
           }
@@ -558,7 +578,7 @@ struct Home: View {
         #endif
       }
       .task {
-        if !ProcessInfo.processInfo.arguments.contains("--rehearse") {
+        if ProcessInfo.processInfo.arguments.allSatisfy({ $0 != "--rehearse" && $0 != "--phone-bench" }) {
           await LocalModel.shared.warm()
         }
       }
@@ -660,7 +680,7 @@ struct Home: View {
       }
       await submit()
       precondition(
-        db.logs.last?.route == "Device" && turns.last?.cloud == false
+        db.logs.last?.route == "Local" && turns.last?.cloud == false
           && turns.last!.answer.contains("No weather request"))
       db.logs = []
       turns = []
@@ -700,7 +720,7 @@ struct Home: View {
           precondition(!pending.isEmpty)
           confirm()
           precondition(db.tickets.first?.done == nil)
-        case 12: precondition(db.logs.last?.route == "Device")
+        case 12: precondition(db.logs.last?.route == "Local")
         default: break
         }
       }
