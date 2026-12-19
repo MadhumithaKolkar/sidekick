@@ -7,3 +7,5 @@ int sk_speech_language(void *context,const float *audio,int count);
 void *sk_vad_init(const char *path);
 float sk_vad_frame(void *ctx, const float *samples);
 void sk_vad_free(void *ctx);
+const void *sk_keyword_init(const char *folder);
+float sk_keyword_end(const void *model, const float *samples, int count);

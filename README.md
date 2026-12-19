@@ -7,7 +7,7 @@ A voice companion for the gaps in coverage. Picture a commuter going underground
 
 1. On a fresh clone, run `bash setup.sh` from the repository root before opening Sidekick.xcodeproj in Xcode. The script verifies checksums for [llama.cpp b6500](https://github.com/ggml-org/llama.cpp/releases/tag/b6500) and the [Qwen2.5 0.5B Instruct Q4_K_M GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF). It uses the pinned local Hugging Face cache if present. Reserve space for the 469 MiB model plus frameworks and Xcode builds. The iOS 26+ app bundles these resources. No server, Apple Intelligence or API key is required at runtime.
 2. Select the Sidekick target, then Signing & Capabilities and your development team. Choose a unique bundle ID if needed. Connect your iPhone, select it as the destination and press Run. Enable Developer Mode if iOS prompts you.
-3. Allow microphone access on launch. Say “Hey Sidekick, I feel unsafe” or say “Hey Sidekick” and wait for the greeting. Multilingual Whisper Small runs locally on each utterance. English and Hindi audio are compared before transcription. Mixed-language text cues select Hinglish when recognized. Settings sets a fallback for typed input. Silero VAD checks 32 ms frames locally. Live turns submit after 768 ms of predicted non-speech. Headset interruptions require six consecutive high-confidence speech frames. On speaker the app resumes listening after playback. Follow-ups need no wake phrase. Tap Pause or say “pause” for standby. Say “Hey Sidekick” again to start a new turn. Mic off and “stop listening” disable wake listening until you tap Start live or re-enable it in Settings. Wake monitoring uses local transcription and an active microphone. Background operation depends on the iOS audio session. Open the app for the full conversation. Test on hardware in airplane mode before presenting.
+3. Allow microphone access on launch. Say “Hey Sidekick, I feel unsafe” or say “Hey Sidekick” and wait for the greeting. A local Zipformer keyword spotter checks for “Hey Sidekick” after speech ends. Whisper Small handles commands and conversation after wake. English and Hindi audio are compared before transcription. Mixed-language text cues select Hinglish when recognized. Settings sets a fallback for typed input. Silero VAD checks 32 ms frames locally. Live turns submit after 768 ms of predicted non-speech. Headset interruptions require six consecutive high-confidence speech frames. On speaker the app resumes listening after playback. Follow-ups need no wake phrase. Tap Pause or say “pause” for standby. Say “Hey Sidekick” again to start a new turn. Mic off and “stop listening” disable wake listening until you tap Start live or re-enable it in Settings. Wake monitoring uses local transcription and an active microphone. Background operation depends on the iOS audio session. Open the app for the full conversation. Test on hardware in airplane mode before presenting.
 4. Tap the camera and choose Read a sign to photograph printed text. Use a clear English sign first. No photo library access is needed. Test on hardware. The simulator has no camera.
 
 ## Local camera memories
@@ -130,3 +130,18 @@ Run `python3 Dashboard/train_router.py` with NumPy to regenerate RouteModel.json
 ## Hands-free checks
 
 Run `bash Dashboard/live-fixtures.sh DEVICE_ID` on the Mac, then launch the signed development app with `--live-check`. This feeds synthetic audio into the local turn detector and Whisper. Stage Conversation and Stress fixtures for the additional muted interruption and multilingual stress suites. These tests bypass the physical microphone and audible playback. Relaunch without test arguments to restore the microphone. Open `/#performance` on the trace dashboard for timing history. Add the quiet window and playback startup to the endpoint-to-reply measurement when evaluating perceived latency. Test actual noise, speaker volume and headset interruptions separately.
+
+
+## Offline wake detection
+
+Run `bash setup.sh` to install checksum-verified static sherpa-onnx and ONNX Runtime libraries plus the [GigaSpeech Zipformer keyword model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models). The model uses two tokenizations of “Hey Sidekick”. Silero segments speech first. Each bounded audio window starts a fresh CPU keyword stream. Short misses get one speed-perturbed retry. A hit opens listening. Commands in the same breath require local transcription and the normal routing and safety gates. Keyword spotting alone has no permissions to act.
+
+To repeat the silent regression on a paired development iPhone, stage the speech, conversation and stress fixtures with `Dashboard/silent-phone.sh DEVICE_ID` and wait for its checks to finish. Then run:
+
+```sh
+bash Dashboard/live-fixtures.sh DEVICE_ID
+python3 Dashboard/wake-fixtures.py DEVICE_ID
+xcrun devicectl device process launch --device DEVICE_ID --terminate-existing in.sidekick.voicehack --offline-regression
+```
+
+The debug suite ends at Qwen latency. Close the test session before normal use. The Performance tab reports detector runtime separately from the 768 ms silence window and playback latency. Cases 0–13 were used for calibration. Cases 14–17 were added for the final evaluation. These synthetic clips do not measure false activations per hour, crowd performance or accuracy for a particular person. See [iPhone results](docs/wake-regression.json) and [third-party licenses](docs/licenses).

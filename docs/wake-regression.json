@@ -1,0 +1,304 @@
+{
+  "device": "iPhone Air",
+  "mode": "debug --offline-regression, synthetic audio, no live mic",
+  "suite_results": [
+    {
+      "suite": "Wake word",
+      "run": "ECC58CB7-A921-4FFC-9E0E-BC0D2478E584",
+      "passed": 35,
+      "failed": [
+        "Wake 15"
+      ]
+    },
+    {
+      "suite": "Hands-free voice",
+      "run": "2FA7C6BA-EA17-4127-8A53-F15C14582200",
+      "passed": 78,
+      "failed": []
+    },
+    {
+      "suite": "Offline intent",
+      "run": "72A99C0B-BEFD-4610-B9B2-92B5E330CF53",
+      "passed": 34,
+      "failed": []
+    },
+    {
+      "suite": "Golden routing",
+      "run": "37419481-C3B0-4F15-A997-051A0E1EBE31",
+      "passed": 55,
+      "failed": []
+    },
+    {
+      "suite": "ML routing",
+      "run": "7852BC72-2D75-47C8-9CBA-710FF0807441",
+      "passed": 83,
+      "failed": []
+    },
+    {
+      "suite": "SOS guard",
+      "run": "CAF3483D-B190-42D7-A014-697487FEF0C4",
+      "passed": 14,
+      "failed": []
+    },
+    {
+      "suite": "Offline safety",
+      "run": "C6EDEC56-A95A-473B-8A6A-4462998CEEEB",
+      "passed": 22,
+      "failed": []
+    },
+    {
+      "suite": "Camera rehearsal",
+      "run": "D1E5E385-5489-42A3-B659-8E2C7D4EE5C4",
+      "passed": 11,
+      "failed": []
+    },
+    {
+      "suite": "Interruption",
+      "run": "FA2F872B-4EAD-43FB-83FC-285046566E4C",
+      "passed": 4,
+      "failed": []
+    },
+    {
+      "suite": "Neural voices",
+      "run": "ECA3BF10-B878-43EE-82B9-3793F7469BD8",
+      "passed": 15,
+      "failed": []
+    },
+    {
+      "suite": "Offline speech",
+      "run": "B4B1BA64-C6D2-4276-A7AF-BFEC64BC39DE",
+      "passed": 12,
+      "failed": []
+    },
+    {
+      "suite": "Silent audio stress",
+      "run": "EC51A593-864E-4390-900C-BC9667B2720D",
+      "passed": 36,
+      "failed": []
+    },
+    {
+      "suite": "Qwen latency",
+      "run": "D43C688F-F9D4-4D99-B802-8252BC2EA4E8",
+      "passed": 4,
+      "failed": []
+    }
+  ],
+  "wake_cases": [
+    {
+      "action": "Wake 0",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 304
+    },
+    {
+      "action": "Wake 1",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 20
+    },
+    {
+      "action": "Wake 2",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 19
+    },
+    {
+      "action": "Wake 3",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 20
+    },
+    {
+      "action": "Wake 4",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 19
+    },
+    {
+      "action": "Wake 5",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Wake 6",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 19
+    },
+    {
+      "action": "Wake 7",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Wake 8",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 55
+    },
+    {
+      "action": "Wake 9",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 19
+    },
+    {
+      "action": "Wake 10",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Wake 11",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Wake 12",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Wake 13",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Wake 14",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 19
+    },
+    {
+      "action": "Wake 15",
+      "status": "failed",
+      "reason": "No keyword",
+      "ms": 73
+    },
+    {
+      "action": "Wake 16",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 19
+    },
+    {
+      "action": "Wake 17",
+      "status": "passed",
+      "reason": "Keyword detected",
+      "ms": 23
+    },
+    {
+      "action": "Reject 0",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 62
+    },
+    {
+      "action": "Reject 1",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 62
+    },
+    {
+      "action": "Reject 2",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 65
+    },
+    {
+      "action": "Reject 3",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 73
+    },
+    {
+      "action": "Reject 4",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 69
+    },
+    {
+      "action": "Reject 5",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 69
+    },
+    {
+      "action": "Reject 6",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 70
+    },
+    {
+      "action": "Reject 7",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 66
+    },
+    {
+      "action": "Reject 8",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 65
+    },
+    {
+      "action": "Reject 9",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 61
+    },
+    {
+      "action": "Reject 10",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 65
+    },
+    {
+      "action": "Reject 11",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 72
+    },
+    {
+      "action": "Reject 12",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 72
+    },
+    {
+      "action": "Reject 13",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 84
+    },
+    {
+      "action": "Reject 14",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 61
+    },
+    {
+      "action": "Reject 15",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 67
+    },
+    {
+      "action": "Reject 16",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 70
+    },
+    {
+      "action": "Reject 17",
+      "status": "passed",
+      "reason": "No keyword",
+      "ms": 81
+    }
+  ]
+}

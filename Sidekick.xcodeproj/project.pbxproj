@@ -16,6 +16,7 @@
 		A111343735C14A4FAE2A3981 /* RouteModel.json in Resources */ = {isa = PBXBuildFile; fileRef = B22243B500A84C448F91043A /* RouteModel.json */; };
 		536EBD02577F4936840C0AAA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 094FF9727A37477582B3E7AA /* Assets.xcassets */; };
 		37DD52C439C3489E833DED11 /* Prompts in Resources */ = {isa = PBXBuildFile; fileRef = 436B4124013D4523AC984F2D /* Prompts */; };
+		37DD52C539C3489E833DED11 /* Wake in Resources */ = {isa = PBXBuildFile; fileRef = 436B4125013D4523AC984F2D /* Wake */; };
 		35440B5F80DA5FAF4736691E /* Trail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8983C32C464531BE6691A7EC /* Trail.swift */; };
 		56D568CFB932B7CC3424DDA1 /* Policy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA0E1DAD56534FA537CBC7C /* Policy.swift */; };
 		81E0B102B932B7CC3424DDA1 /* Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E0B102D56534FA537CBC7C /* Reminders.swift */; };
@@ -37,6 +38,8 @@
 		BB5C41A1B4E93B76A82F4553 /* Talk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56D1E7A42D21382E6963BF /* Talk.swift */; };
 		CB3CC7BE018AB889528A7781 /* LocalModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C60346C09E05100D85E80CC /* LocalModel.swift */; };
 		DE4B28F7656DB858BCB4AF91 /* whisper.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 24C3C516A8AD7C2479882007 /* whisper.xcframework */; };
+		DE4B28F0656DB858BCB4AF91 /* sherpa-onnx.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 24C3C510A8AD7C2479882007 /* sherpa-onnx.xcframework */; };
+		DE4B28F1656DB858BCB4AF91 /* onnxruntime.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 24C3C511A8AD7C2479882007 /* onnxruntime.xcframework */; };
 		E66140708481DB1E0E00EBAB /* SpeechBridge.c in Sources */ = {isa = PBXBuildFile; fileRef = 9F313F1E0A7462F22E12B086 /* SpeechBridge.c */; };
 		E900D851A897712297B1B145 /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A5FE8836C20FEDCC41AE6D /* Studio.swift */; };
 		E9578E94D090668B2DD6629F /* Safety.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EDF2E5C3F3E8C26C6FD0C0E /* Safety.swift */; };
@@ -75,6 +78,8 @@
 		1F66CBF90AF946FC4E194C88 /* Planner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Planner.swift; sourceTree = "<group>"; };
 		21A5FE8836C20FEDCC41AE6D /* Studio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
 		24C3C516A8AD7C2479882007 /* whisper.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = whisper.xcframework; path = Vendor/whisper.xcframework; sourceTree = "<group>"; };
+		24C3C510A8AD7C2479882007 /* sherpa-onnx.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = sherpa-onnx.xcframework; path = Vendor/sherpa-onnx.xcframework; sourceTree = "<group>"; };
+		24C3C511A8AD7C2479882007 /* onnxruntime.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = onnxruntime.xcframework; path = Vendor/onnxruntime.xcframework; sourceTree = "<group>"; };
 		2C60346C09E05100D85E80CC /* LocalModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalModel.swift; sourceTree = "<group>"; };
 		2F0928BF63652F1C4EF9E960 /* ggml-small-q5_1.bin */ = {isa = PBXFileReference; includeInIndex = 1; name = "ggml-small-q5_1.bin"; path = "Vendor/ggml-small-q5_1.bin"; sourceTree = "<group>"; };
 		2F0928BE63652F1C4EF9E960 /* ggml-silero-v6.2.0.bin */ = {isa = PBXFileReference; includeInIndex = 1; name = "ggml-silero-v6.2.0.bin"; path = "Vendor/ggml-silero-v6.2.0.bin"; sourceTree = "<group>"; };
@@ -99,6 +104,7 @@
 		B22243B500A84C448F91043A /* RouteModel.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; path = RouteModel.json; sourceTree = "<group>"; };
 		094FF9727A37477582B3E7AA /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		436B4124013D4523AC984F2D /* Prompts */ = {isa = PBXFileReference; includeInIndex = 1; path = Prompts; sourceTree = "<group>"; };
+		436B4125013D4523AC984F2D /* Wake */ = {isa = PBXFileReference; includeInIndex = 1; path = Vendor/Wake; sourceTree = "<group>"; };
 		C0D1421DEDBF902E4AE5C326 /* SpeechBridge.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = SpeechBridge.h; sourceTree = "<group>"; };
 		C606C1DF3E91BD5B1588FAA8 /* Voice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		CC56D1E7A42D21382E6963BF /* Talk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Talk.swift; sourceTree = "<group>"; };
@@ -113,6 +119,8 @@
 				1942CB53AEABA738155A841A /* Foundation.framework in Frameworks */,
 				92FDE9EA0CF767DB2CFCDC4E /* llama.xcframework in Frameworks */,
 				DE4B28F7656DB858BCB4AF91 /* whisper.xcframework in Frameworks */,
+				DE4B28F0656DB858BCB4AF91 /* sherpa-onnx.xcframework in Frameworks */,
+				DE4B28F1656DB858BCB4AF91 /* onnxruntime.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -152,6 +160,7 @@
 				B22243B500A84C448F91043A /* RouteModel.json */,
 				094FF9727A37477582B3E7AA /* Assets.xcassets */,
 				436B4124013D4523AC984F2D /* Prompts */,
+				436B4125013D4523AC984F2D /* Wake */,
 				2C60346C09E05100D85E80CC /* LocalModel.swift */,
 				9BA0E1DAD56534FA537CBC7C /* Policy.swift */,
 				82E0B102D56534FA537CBC7C /* Reminders.swift */,
@@ -170,6 +179,8 @@
 				2F0928BF63652F1C4EF9E960 /* ggml-small-q5_1.bin */,
 				2F0928BE63652F1C4EF9E960 /* ggml-silero-v6.2.0.bin */,
 				24C3C516A8AD7C2479882007 /* whisper.xcframework */,
+				24C3C510A8AD7C2479882007 /* sherpa-onnx.xcframework */,
+				24C3C511A8AD7C2479882007 /* onnxruntime.xcframework */,
 				9F313F1E0A7462F22E12B086 /* SpeechBridge.c */,
 				C0D1421DEDBF902E4AE5C326 /* SpeechBridge.h */,
 			);
@@ -245,6 +256,7 @@
 				A111343735C14A4FAE2A3981 /* RouteModel.json in Resources */,
 				536EBD02577F4936840C0AAA /* Assets.xcassets in Resources */,
 				37DD52C439C3489E833DED11 /* Prompts in Resources */,
+				37DD52C539C3489E833DED11 /* Wake in Resources */,
 				5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */,
 				7BC3FF9BF3C8BA7324B2EB3D /* ggml-small-q5_1.bin in Resources */,
 				7BC3FF9AF3C8BA7324B2EB3D /* ggml-silero-v6.2.0.bin in Resources */,
@@ -357,6 +369,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = in.sidekick.voicehack;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = SpeechBridge.h;
+                OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-framework", "CoreML",);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -381,6 +394,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = in.sidekick.voicehack;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = SpeechBridge.h;
+                OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-framework", "CoreML",);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;

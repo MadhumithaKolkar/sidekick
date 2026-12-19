@@ -5,11 +5,30 @@ actor OfflineSpeech {
   static let shared = OfflineSpeech()
   private var ctx: UnsafeMutableRawPointer?
   private var cpu: UnsafeMutableRawPointer?
-  nonisolated static func nearInvocation(_ transcript:String) -> Bool {
-    let compact = SpeechQuality.words(transcript).joined()
-    return compact.range(of:#"^(?:h[ae]y(?:side|site|sci|sai)(?:kick|kik|kit|kig|cake|kicks|kickh)|हे(?:साइड|साईड)(?:किक|किट))$"#,options:.regularExpression) != nil
+  private var spotter: UnsafeRawPointer?
+  private func loadKeywords() {
+    if spotter == nil, let folder = Bundle.main.url(forResource:"Wake",withExtension:nil) {
+      spotter = folder.path.withCString { sk_keyword_init($0) }
+    }
+  }
+  func keywordEnd(_ samples:[Float]) -> Float {
+    loadKeywords()
+    guard let spotter else { return -1 }
+    let first = samples.withUnsafeBufferPointer { sk_keyword_end(spotter,$0.baseAddress,Int32($0.count)) }
+    guard first < 0, samples.count >= 6400, samples.count <= 44000 else { return first }
+    // A single speed-perturbed retry for short utterances. Return timestamps
+    // on the original audio clock. Whisper always gets unmodified speech.
+    let length = samples.count * 9 / 10
+    var faster = [Float](repeating:0,count:length)
+    for i in 0..<length {
+      let j = i * 10 / 9
+      let fraction = Float(i * 10 % 9) / 9
+      faster[i] = samples[j] + fraction * (samples[j+1] - samples[j])
+    }
+    return faster.withUnsafeBufferPointer { sk_keyword_end(spotter,$0.baseAddress,Int32($0.count)) / 0.9 }
   }
   func warm() {
+    loadKeywords()
     if ctx == nil {
       guard let path = Bundle.main.path(forResource: "ggml-small-q5_1", ofType: "bin") else {
         return
@@ -19,6 +38,14 @@ actor OfflineSpeech {
   }
   func decode(_ samples: [Float], locale: String, waiting:Bool = false, background:Bool = false) -> String? {
     guard samples.count >= 6400 else { return nil }
+    if waiting {
+      let end = keywordEnd(samples)
+      guard end >= 0 else { return nil }
+      // The detector grants only a wake. A short invocation needs no transcript.
+      // Longer audio must also pass the normal command-prefix and policy checks.
+      let speechEnd = Float(samples.count)/16000 - Float(TurnGate.speechQuietMS)/1000
+      if speechEnd - end < 0.43 { return "Hey Sidekick" }
+    }
     if background {
       if cpu == nil, let path = Bundle.main.path(forResource:"ggml-small-q5_1",ofType:"bin") {
         cpu = path.withCString { sk_speech_cpu($0) }
@@ -30,11 +57,11 @@ actor OfflineSpeech {
     } : (locale.hasPrefix("hi") ? 1 : 0)
     guard detected >= 0 else { return nil }
     let language = detected == 1 ? "hi" : "en"
-    func transcribe(_ input: [Float], retry: Bool = false, places: Bool = false, wake:Bool = false) -> String? {
+    func transcribe(_ input: [Float], retry: Bool = false, places: Bool = false) -> String? {
       var out = [CChar](repeating: 0, count: 4096)
       let status = language.withCString { lang in
         input.withUnsafeBufferPointer {
-          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, wake ? 3 : places ? 2 : retry ? 1 : 0)
+          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, places ? 2 : retry ? 1 : 0)
         }
       }
       guard status == 0 else { return nil }
@@ -45,25 +72,20 @@ actor OfflineSpeech {
       let words = SpeechQuality.words(text)
       return words.count >= 10 && Set(words).count * 3 < words.count
     }
-    guard let first = transcribe(samples) else { return nil }
+    guard let first = transcribe(samples) else { return waiting ? "Hey Sidekick" : nil }
     if waiting {
       if VoiceCommand.wake(first) != nil { return first }
-      // A near match may open listening only. Reject commands and unrelated
-      // speech even when the contextual pass invents a perfect invocation.
-      if Self.nearInvocation(first), let second = transcribe(samples,wake:true),
-         VoiceCommand.wake(second) == "" { return "Hey Sidekick" }
-      // An incomplete wake word needs corroboration. Only a read-only clock
-      // query may follow a weak match. Never recover a write from a retry.
+      // A keyword hit cannot approve a camera, reminder or SOS from a
+      // mistranscribed suffix. Only the read-only clock can be recovered.
       let near = #"(?i)^(?:h[ae]y[ ,.-]*side|hey[ ,.-]*site)[ ,.!?-]+"#
-      guard let prefix = first.range(of:near,options:.regularExpression),
-        let second = transcribe(samples,wake:true),
-        let again = second.range(of:near,options:.regularExpression) else { return nil }
-      let tail = String(first[prefix.upperBound...])
-      guard Incident.normalized(tail) == Incident.normalized(String(second[again.upperBound...])),
-        Router.intent(tail,last:.Delhi) == .time, !Incident.sensitive(Incident.normalized(tail)),
-        !Incident.starts(tail), Capture.match(tail) == nil, LocalReminder.parse(tail) == nil
-      else { return nil }
-      return "Hey Sidekick, " + tail
+      if let prefix = first.range(of:near,options:.regularExpression) {
+        let tail = String(first[prefix.upperBound...])
+        if Router.intent(tail,last:.Delhi) == .time, !Incident.sensitive(Incident.normalized(tail)),
+           !Incident.starts(tail), Capture.match(tail) == nil, LocalReminder.parse(tail) == nil {
+          return "Hey Sidekick, " + tail
+        }
+      }
+      return "Hey Sidekick"
     }
     // A short place query can be ambiguous. A second decoding can only recover
     // a read-only lookup, never introduce a new photo or a dispatch.

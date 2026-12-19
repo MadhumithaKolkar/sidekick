@@ -181,7 +181,7 @@ struct Turn: Identifiable {
     }
     voice.onRecognition = { [weak self] method, elapsed in
       guard let self else { return }
-      guard !self.wakeArmed else { return }
+      guard !self.wakeArmed || method == "Wake pipeline" else { return }
       self.feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:self.connected,ms:TurnGate.speechQuietMS)
       self.feed.emit(
         "Speech", method, "On-device decoding · No audio exported", online: self.connected,
@@ -624,6 +624,25 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--offline-regression") {
+            let idle = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+            defer { UIApplication.shared.isIdleTimerDisabled = idle }
+            await Assistant(test:true).keywordChecks()
+            await Assistant(test:true).liveChecks()
+            Assistant(test:true).intentTests()
+            Assistant(test:true).goldenSuite()
+            Assistant(test:true).goldenSuite(compare:true)
+            Assistant(test:true).handoffTests()
+            await Assistant(test:true).runSuite(liveMap:false)
+            await Assistant(test:true).cameraChecks()
+            await Assistant(test:true).interruptionTests()
+            await Assistant(test:true).newVoicesCheck()
+            await Assistant(test:true).audioTests()
+            await Assistant(test:true).stressTests()
+            await Assistant(test:true).benchModel()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--live-check") {
             await Assistant(test:true).liveChecks()
             await Assistant(test:true).interruptionTests()

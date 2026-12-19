@@ -121,7 +121,7 @@ import Vision
         let result = await OfflineSpeech.shared.decode(data,locale:locale,waiting:waiting,background:UIApplication.shared.applicationState == .background)
         guard self.token == current else { return }
         self.decoding = false
-        if result != nil && !waiting { self.onRecognition?("Whisper", Int(Date().timeIntervalSince(start) * 1000)) }
+        if result != nil { self.onRecognition?(waiting ? "Wake pipeline" : "Whisper", Int(Date().timeIntervalSince(start) * 1000)) }
         guard let result else {
           fail("No clear speech detected. Try again or type.")
           return

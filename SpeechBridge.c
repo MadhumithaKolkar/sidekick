@@ -29,7 +29,6 @@ int sk_speech_decode(void *context,const float *audio,int count,const char *lang
     if (retry && strcmp(language,"en")==0) p.initial_prompt="Saved places, landmarks, parking and directions.";
     if (retry == 2) p.initial_prompt="यात्रा के दौरान गाड़ी और रास्ते की जानकारी।";
     if (!retry && strcmp(language,"hi")==0) p.initial_prompt="नमस्कार, आप कैसे हैं? मैं ठीक हूँ। आज का दिन अच्छा है।";
-    if (retry == 3) p.initial_prompt="Hey Sidekick, are you there?";
     if(whisper_full(context,p,audio,count)!=0 || whisper_full_n_segments(context)<1)return -1;
     const char *text=whisper_full_get_segment_text(context,0);
     if(!text || strlen(text)>=capacity)return -1;
@@ -57,3 +56,65 @@ float sk_vad_frame(void *ctx, const float *samples) {
     return whisper_vad_probs(ctx)[0];
 }
 void sk_vad_free(void *ctx) { whisper_vad_free(ctx); }
+
+// One CPU spotter per OfflineSpeech actor. Each VAD utterance gets a new
+// stream so a keyword cannot span two unrelated turns.
+#include <SherpaOnnxC/sherpa-onnx/c-api/c-api.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+const void *sk_keyword_init(const char *folder) {
+    char paths[5][4096];
+    const char *files[]={"encoder.onnx","decoder.onnx","joiner.onnx","tokens.txt","keywords.txt"};
+    for (int i=0;i<5;i++) {
+        if (snprintf(paths[i],sizeof paths[i],"%s/%s",folder,files[i]) >= sizeof paths[i]) return NULL;
+        FILE *fp=fopen(paths[i],"r");
+        if (!fp) return NULL;
+        fclose(fp);
+    }
+    SherpaOnnxKeywordSpotterConfig config={0};
+    config.feat_config.sample_rate=16000;
+    config.feat_config.feature_dim=80;
+    config.model_config.transducer.encoder=paths[0];
+    config.model_config.transducer.decoder=paths[1];
+    config.model_config.transducer.joiner=paths[2];
+    config.model_config.tokens=paths[3];
+    config.model_config.provider="cpu";
+    config.model_config.num_threads=1;
+    config.keywords_file=paths[4];
+    config.max_active_paths=4;
+    config.keywords_score=4;
+    config.keywords_threshold=0.05f;
+    config.num_trailing_blanks=1;
+    return SherpaOnnxCreateKeywordSpotter(&config);
+}
+float sk_keyword_end(const void *model,const float *samples,int count) {
+    if (!model || !samples || count<3200) return -1;
+    // Stay near the beginning of a turn. Padding supplies encoder context
+    // without making the speaker wait for additional room silence.
+    const int lead=8000;
+    if(count>40000) count=40000;
+    float peak=0;
+    for(int i=0;i<count;i++) peak=fmaxf(peak,fabsf(samples[i]));
+    if(peak<0.003f) return -1;
+    int length=lead+count+16000;
+    float *audio=calloc(length,sizeof(float));
+    if(!audio) return -1;
+    for(int i=0;i<count;i++) audio[lead+i]=samples[i]*(0.92f/peak);
+    const SherpaOnnxOnlineStream *s=SherpaOnnxCreateKeywordStream(model);
+    if(!s){free(audio);return -1;}
+    SherpaOnnxOnlineStreamAcceptWaveform(s,16000,audio,length);
+    free(audio);
+    float end=-1;
+    while(SherpaOnnxIsKeywordStreamReady(model,s)){
+        SherpaOnnxDecodeKeywordStream(model,s);
+        const SherpaOnnxKeywordResult *r=SherpaOnnxGetKeywordResult(model,s);
+        if(!r) break;
+        if(r->keyword && r->keyword[0] && r->count>0 && r->timestamps && r->timestamps[0]<1.25f)
+            end=fmaxf(0,r->timestamps[r->count-1]-lead/16000.f);
+        SherpaOnnxDestroyKeywordResult(r);
+        if(end>=0) break;
+    }
+    SherpaOnnxDestroyOnlineStream(s);
+    return end;
+}

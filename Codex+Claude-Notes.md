@@ -6,6 +6,11 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Dedicated offline wake detector
+
+- Run `bash setup.sh` before building. Zipformer 3.3M via static sherpa-onnx replaces Whisper standby matching. Silero still controls endpoints. Whisper transcribes commands. Preserve the two-stage action guard.
+- `--offline-regression` on iPhone Air passed 403/404 silent checks. Wake 14/14 calibration, 3/4 extra voices (Rocko missed), 0/18 false wakes. Dashboard Performance now shows wake checks. See docs/wake-regression.json. Physical microphone accuracy remains unverified.
+
 ### Codex · Wake phrase recognition
 
 - Narrow offline second pass for close standalone invocations. Requires an exact wake-only retry. Mac synthetic English Whisper probe improved from 6/14 to 9/14, leaving 5 misses. This is an offline probe, not microphone accuracy.

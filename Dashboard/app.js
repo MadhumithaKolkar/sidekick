@@ -248,7 +248,7 @@ function intentPanel(run){
  $('pane').innerHTML='<div class="line"><h2>Phrase decisions</h2><div class="filter">'+Object.entries(filters).map(([key,[title,test]])=>'<button data-intent="'+key+'" class="'+(key===intentFilter?'selected':'')+'">'+title+' · '+rows.filter(test).length+'</button>').join('')+'</div></div>'+
  '<p class="sub">A predicted threat or distress can prompt a local question. It cannot authorize a photo, cloud call or SOS. Phrase IDs refer to the synthetic cases in Eval.swift.</p>'+
  table(['Case','Expected','Rules','Classifier','Combined','Time','Result'],visible.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+decision(x.expected)+'</td><td>'+decision(x.rules)+'</td><td>'+esc(x.label)+'</td><td>'+decision(x.hybrid)+'</td><td>'+x.us+' µs</td><td>'+status(x.status)+'</td></tr>'))+
- '<details><summary>What runs on the phone?</summary>'+table(['Task','Local component'],[['Routing','20-class ridge model · 288 synthetic phrases'],['Safety cues','Multilingual ridge classifier · 59.6 KB · 122 training phrases'],['Speech recognition','Whisper Small multilingual'],['Conversation','Qwen 2.5 0.5B Instruct · Q4_K_M'],['Voice','Bundled Kokoro safety prompts and iOS speech synthesis'],['Camera text','Apple Vision OCR'],['Actions','Separate permission and privacy checks']].map(([task,model])=>'<tr><td>'+task+'</td><td>'+model+'</td></tr>'))+'</details>';
+ '<details><summary>What runs on the phone?</summary>'+table(['Task','Local component'],[['Routing','20-class ridge model · 288 synthetic phrases'],['Safety cues','Multilingual ridge classifier · 59.6 KB · 122 training phrases'],['Wake phrase','Zipformer GigaSpeech 3.3M · offline keyword spotting'],['Speech activity','Silero VAD 6.2'],['Speech recognition','Whisper Small multilingual'],['Conversation','Qwen 2.5 0.5B Instruct · Q4_K_M'],['Voice','Bundled Kokoro safety prompts and iOS speech synthesis'],['Camera text','Apple Vision OCR'],['Actions','Separate permission and privacy checks']].map(([task,model])=>'<tr><td>'+task+'</td><td>'+model+'</td></tr>'))+'</details>';
 }
 
 function routerPanel(r){
@@ -307,6 +307,9 @@ function performancePanel(source){
   ['Local Qwen','Qwen latency',t=>t.kind==='Turn','Complete text generation · cold and warm'],
   ['Offline safety','Offline safety',t=>t.kind==='Turn'&&t.route==='Local','After submission · mixed local skills'],
   ['Interruption','Interruption',t=>t.action==='Complete','Synthetic audio including leading silence'],
+  ['Wake detector','Wake word',t=>t.kind==='Check','Zipformer · after speech endpoint · includes first model load'],
+  ['Wake and command','Hands-free voice',t=>t.action==='Wake pipeline','Wake phrase with optional local command decoding'],
+  ['Live wake','Live',t=>t.action==='Wake pipeline','Successful invocations · includes optional command decoding'],
   ['Live transcription','Live',t=>t.action==='Whisper','Recorded live session · Whisper decode'],
   ['Live turn handler','Live',t=>t.action==='Turn handled','Final transcript to handler completion · includes approval waits'],
   ['Speech start','Live',t=>t.action==='Speech started','Submit to synthesizer start · recorded subset']
@@ -320,7 +323,16 @@ function performancePanel(source){
   const diff=prior==null||a.ms.length!==b.ms.length?'—':(median>prior?'+':'')+(median-prior)+' ms';
   return '<tr><td>'+esc(label)+'<br><span class="sub">'+esc(scope)+'</span></td><td>'+(a?esc(date(a.r)):'No data')+'</td><td>'+(a?.ms.length??0)+'</td><td>'+latency(median)+'</td><td>'+latency(q(a?.ms??[],.95))+'</td><td>'+diff+'</td></tr>'
  });
- $('timeline').innerHTML='<h2>Latest measurements</h2>'+table(['Stage','Run','N','Median','p95','Δ median'],history)+'<p class="sub">Changes compare adjacent runs of the same stage with equal sample counts. Negative means faster. Samples can include failed trials.</p>';
+ const wake=runs.find(r=>name(r)==='Wake word'&&complete(r));
+ let report='';
+ if(wake){
+  const byPrefix=prefix=>checks(wake).filter(t=>t.action.startsWith(prefix+' '));
+  const positive=byPrefix('Wake'), controls=byPrefix('Reject');
+  const hits=positive.filter(t=>t.status==='passed').length, falseWakes=controls.filter(t=>t.reason==='Keyword detected').length;
+  const misses=checks(wake).filter(t=>t.status==='failed').map(t=>esc(t.action));
+  report='<h2>Hey Sidekick</h2><p>Offline Zipformer · '+hits+' of '+positive.length+' wake phrases recognized · '+falseWakes+' false wakes in '+controls.length+' controls</p><p class="sub">Synthetic speech through Silero and Zipformer · '+esc(date(wake))+' · microphone excluded'+(misses.length?' · Failed checks: '+misses.join(', '):'')+'</p>';
+ }
+ $('timeline').innerHTML=report+'<h2>Latest measurements</h2>'+table(['Stage','Run','N','Median','p95','Δ median'],history)+'<p class="sub">Changes compare adjacent runs of the same stage with equal sample counts. Negative means faster. Samples can include failed trials.</p>';
  const windows=measure('Hands-free voice',t=>t.action==='Endpoint');
  $('pane').innerHTML='<h2>Timing history</h2><p class="sub">Quiet window · '+latency(windows[0]?.ms[0])+' configured. The pause and acoustic playback delay are excluded from reply-ready measurements. Missing measurements are shown as —.</p>'+
  specs.filter(s=>s.samples.length).map(s=>'<details><summary>'+esc(s.label)+' · '+s.samples.length+' runs</summary>'+table(['Date','Run','N','Median','p95','Max'],s.samples.map(x=>'<tr><td>'+esc(date(x.r))+'</td><td>'+esc(id(x.r).slice(0,7))+'</td><td>'+x.ms.length+'</td><td>'+latency(q(x.ms,.5))+'</td><td>'+latency(q(x.ms,.95))+'</td><td>'+latency(q(x.ms,1))+'</td></tr>'))+'</details>').join('')

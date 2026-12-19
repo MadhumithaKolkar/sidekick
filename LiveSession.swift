@@ -229,6 +229,42 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
       } catch { check("Stream fixture",false) }
     }
   }
+  func keywordChecks() async {
+    guard isRehearsal else { return }
+    feed.suite = "Wake word"
+    feed.emit("Run","Start","Zipformer · local audio only",online:false)
+    for prefix in ["","reject"] {
+      for i in 0..<18 {
+        let name = prefix + String(i)
+        let expected = prefix.isEmpty
+        do {
+          let url = URL.documentsDirectory.appending(path:"WakeLab/"+name+".wav")
+          let file = try AVAudioFile(forReading:url)
+          guard let buf = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:320)
+            else { throw CocoaError(.fileReadUnknown) }
+          let window = AudioWindow(neural:true)
+          var ended = false
+          while file.framePosition < file.length && !ended {
+            try file.read(into:buf,frameCount:320)
+            for j in 0..<Int(buf.frameLength) { buf.floatChannelData![0][j] *= 0.1 }
+            ended = window.append(buf)
+          }
+          buf.frameLength = 320
+          buf.floatChannelData![0].update(repeating:0,count:320)
+          for _ in 0..<64 where !ended { ended = window.append(buf) }
+          let samples = window.finish()
+          let start = Date()
+          let detected = await OfflineSpeech.shared.keywordEnd(samples) >= 0
+          feed.emit("Check",(expected ? "Wake " : "Reject ")+String(i),
+            samples.isEmpty ? "No speech detected" : detected ? "Keyword detected" : "No keyword",
+            online:false,ms:Int(Date().timeIntervalSince(start)*1000),
+            status:detected == expected ? "passed":"failed")
+        } catch { feed.emit("Check",name,"Missing fixture",online:false,status:"failed") }
+      }
+    }
+    feed.emit("Run","Complete","14 baseline voices plus 4 additional voices and 18 controls",online:false)
+  }
+
   func liveChecks() async {
     guard isRehearsal else { return }
     feed.suite = "Hands-free voice"
@@ -297,7 +333,7 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
         let text = await OfflineSpeech.shared.decode(samples,locale:"auto",waiting:waiting) ?? ""
         let elapsed = Int(Date().timeIntervalSince(start)*1000)
         feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:false,ms:TurnGate.speechQuietMS)
-        feed.emit("Speech","Whisper","Final utterance · synthetic audio",online:false,ms:elapsed)
+        feed.emit("Speech",waiting ? "Wake pipeline" : "Whisper","Final utterance · synthetic audio",online:false,ms:elapsed)
         wakeArmed = waiting
         let oldCount = turns.count
         await acceptSpeech(text,quiet:true)
@@ -358,10 +394,6 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
     check("Safety pause keeps wake listener",!safetyActive && wakeArmed && live)
     await acceptSpeech("Hey Sidekick, what time is it?",quiet:true)
     check("New command after safety pause",!safetyActive && !wakeArmed && turns.last?.decision.contains(Intent.time.reason) == true)
-    check("Close standalone greeting can be verified",OfflineSpeech.nearInvocation("Hay side cake") && OfflineSpeech.nearInvocation("Hey SideKig"))
-    for negative in ["Hey Simon","Hey Siri","a sidekick","Who’s like it?","Peace out kids","Hey side kig send SOS","Hey side cake I feel unsafe","hey psychic"] {
-      check("Reject weak invocation "+negative,!OfflineSpeech.nearInvocation(negative))
-    }
     await streamChecks(check)
     check("No cloud turns",db.logs.allSatisfy { !$0.isCloud })
     feed.emit("Run","Complete","Microphone, playback, capture, notifications and dispatch excluded",online:false)
