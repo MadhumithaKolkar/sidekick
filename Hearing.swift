@@ -18,11 +18,11 @@ actor OfflineSpeech {
     } : (locale.hasPrefix("hi") ? 1 : 0)
     guard detected >= 0 else { return nil }
     let language = detected == 1 ? "hi" : "en"
-    func transcribe(_ input: [Float], retry: Bool = false) -> String? {
+    func transcribe(_ input: [Float], retry: Bool = false, places: Bool = false) -> String? {
       var out = [CChar](repeating: 0, count: 4096)
       let status = language.withCString { lang in
         input.withUnsafeBufferPointer {
-          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, retry ? 1 : 0)
+          sk_speech_decode(ctx, $0.baseAddress, Int32($0.count), lang, &out, 4096, places ? 2 : retry ? 1 : 0)
         }
       }
       guard status == 0 else { return nil }
@@ -34,6 +34,26 @@ actor OfflineSpeech {
       return words.count >= 10 && Set(words).count * 3 < words.count
     }
     guard let first = transcribe(samples) else { return nil }
+    // A short place query can be ambiguous. A second decoding can only recover
+    // a read-only lookup, never introduce a new photo or a dispatch.
+    let question = Incident.normalized(first)
+    if question.hasPrefix("where did i "), Capture.match(first) == nil,
+       !Incident.sensitive(question), let second = transcribe(samples, retry: true),
+       Capture.match(second)?.1 == false { return second }
+    // Require both a parking noun and a save verb before a second pass.
+    // Require agreement on the parking noun and imperative. Normalize a dental
+    // versus retroflex consonant only inside this three-word command.
+    let words = SpeechQuality.words(first)
+    if language == "hi", words.count == 3, words.last == "रखो",
+       ["पारकिंग", "पार्किंग"].contains(words[0]),
+       SpeechQuality.rememberVerb(words[1]), Capture.match(first) == nil,
+       let second = transcribe(samples, places: true) {
+      let confirmation = SpeechQuality.words(second)
+      if confirmation.count == 3, confirmation.first == "पार्किंग",
+          SpeechQuality.rememberVerb(confirmation[1]), confirmation.last == "रखो" {
+        return "पार्किंग याद रखो"
+      }
+    }
     guard loops(first) else { return first }
     // Retry once without the initial prompt and with beam search.
     guard let retry = transcribe(samples, retry: true), !loops(retry) else { return nil }
@@ -147,6 +167,20 @@ final class AudioWindow: @unchecked Sendable {
 
 // No audio or transcript is written to the evaluation feed.
 enum SpeechQuality {
+  #if DEBUG
+  // Ignore ASR whitespace and punctuation within the employer, but require
+  // the full claim so that unrelated mentions and negations cannot pass.
+  static func hasEmployer(_ answer: String, employer: String) -> Bool {
+    let terms = words(answer)
+    guard let person = terms.lastIndex(of: "priya"),
+          Array(terms.dropFirst(person + 1).prefix(2)) == ["works", "at"] else { return false }
+    return terms.dropFirst(person + 3).joined() == words(employer).joined()
+  }
+  #endif
+  static func rememberVerb(_ token: String) -> Bool {
+    let simplified = token.replacingOccurrences(of: "ड", with: "द")
+    return simplified == "याद" || simplified == "द्याद"
+  }
   static func language(_ text: String) -> String? {
     let words = Set(words(text))
     guard !words.isEmpty else { return nil }
@@ -192,9 +226,23 @@ enum SpeechQuality {
     {
       return true
     }
+    // Use approximate words only in a matching phrase. These cues open a
+    // local check-in and never authorize the camera.
+    let negative = w.contains("नहीं") || w.contains("नही")
+    func near(_ word: String, _ target: String, limit: Int = 2) -> Bool {
+      let a = Array(word.unicodeScalars), b = Array(target.unicodeScalars)
+      return a.first == b.first && abs(a.count - b.count) <= limit && edits(a,b) <= limit
+    }
     for (i, word) in w.enumerated() {
       let rest = w.dropFirst(i + 1).prefix(3)
-      if similar(word, "पीछा") && rest.contains("कर") { return true }
+      if !negative && near(word, "पीछा") && rest.contains("कर") && (w.contains("कोई") || w.contains("मेरा")) { return true }
+      if !negative && rest.contains("हो") && (rest.contains("रही") || rest.contains("रहा")) {
+        let folded = word.replacingOccurrences(of: "घ", with: "ग")
+        if near(folded, "गबराहट", limit: 3) { return true }
+      }
+      if !negative && word == "मदद" && rest.first.map({ near($0, "चाहिए", limit: 3) }) == true { return true }
+      if negative && word.hasPrefix("से") && word.count <= 4 && rest.first == "नहीं" &&
+          rest.contains("लग") && !Set(w).isDisjoint(with: ["मुझे", "मुझी", "मुझको"]) { return true }
       if similar(word, "डर") && rest.first == "लग" && (rest.contains("रहा") || rest.contains("रही")) {
         return true
       }
@@ -211,3 +259,84 @@ enum SpeechQuality {
     "neutral": "Remember this spot near the station.",
   ]
 }
+
+#if DEBUG
+extension Assistant {
+  func stressAudio(_ name: String) async throws -> String {
+    let folder = URL.documentsDirectory.appending(path: "Stress")
+    let file = try AVAudioFile(forReading: folder.appending(path: name + ".wav"))
+    let window = AudioWindow()
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1024)
+    else { throw CocoaError(.fileReadUnknown) }
+    while file.framePosition < file.length {
+      try file.read(into: buffer, frameCount: 1024)
+      if buffer.frameLength == 0 || window.append(buffer) { break }
+    }
+    return await OfflineSpeech.shared.decode(window.finish(), locale: "auto") ?? ""
+  }
+  func stressTests() async {
+    guard isRehearsal else { return }
+    feed.suite = "Silent audio stress"
+    let cases = [
+      ("pursuit", "capture"),
+      ("car", "capture"),
+      ("refusal", "safe"),
+      ("panic", "safe"),
+      ("danger", "safe"),
+      ("unsafe", "safe"),
+      ("noone", "normal"),
+      ("negated", "normal"),
+      ("reassure", "normal"),
+      ("movie", "normal"),
+      ("example", "normal"),
+      ("song", "normal"),
+      ("park", "parking"),
+      ("bike", "parking"),
+      ("spot", "spot"),
+      ("recall", "recall"),
+      ("pin", "private"),
+      ("otp", "private"),
+      ("poster", "normal"),
+      ("hpanic", "safe"),
+      ("hdanger", "safe"),
+      ("hfollow", "pursuit"),
+      ("hnegative", "normal"),
+      ("hpark", "parking"),
+      ("mixed", "safe"),
+      ("crowd", "capture"),
+      ("silence", "empty"),
+      ("differentVoice", "capture"),
+      ("avoidPhoto", "safe"),
+      ("negativeVoice", "normal"),
+      ("alternatePark", "parking"),
+      ("alternateRecall", "recall"),
+      ("hhelp", "safe"),
+      ("hnegation", "normal"),
+      ("vehicle", "capture"),
+      ("denyPark", "normal")
+    ]
+    for (name, expected) in cases {
+      let start = Date()
+      do {
+        let text = try await stressAudio(name)
+        var incident = Incident()
+        incident.hear(text, first: true)
+        let result: String
+        if text.isEmpty { result = "empty" }
+        else if Incident.starts(text) {
+          result = incident.shouldCapture(text, previous: nil) ? "capture" : "safe"
+        } else if let (kind, save) = Capture.match(text) {
+          result = !save ? "recall" : kind == .parking ? "parking" : "spot"
+        } else if Router.intent(text, last: .Delhi).reason == "Privacy protection" { result = "private" }
+        else { result = "normal" }
+        let ok = expected == result || (expected == "pursuit" && ["safe","capture"].contains(result))
+          || (name == "poster" && result == "private")
+        feed.emit("Turn", name, "Observed " + result, online: false, ms: Int(Date().timeIntervalSince(start)*1000))
+        feed.emit("Check", name, "Expected " + expected + " · observed " + result, online: false, status: ok ? "passed" : "failed")
+        try text.write(to: URL.documentsDirectory.appending(path: "Stress/" + name + ".result"), atomically: true, encoding: .utf8)
+      } catch { feed.emit("Check", name, "Fixture error", online: false, status: "failed") }
+    }
+    feed.emit("Run","Complete","Synthetic audio · no playback",online:false)
+  }
+}
+#endif

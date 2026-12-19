@@ -193,7 +193,10 @@ struct Library: View {
           }))
         Text("When you report being followed, Sidekick opens the rear camera and takes one photo after 2 seconds. The shutter may be audible. Photos stay here until you choose to share.")
           .font(.caption).foregroundStyle(Color.muted)
-        Toggle("Speak safety prompts", isOn: $a.book.speak).onChange(of: a.book.speak) {
+        Toggle("Safety voice on AirPods or wired headphones", isOn: Binding(
+          get: { a.book.headphoneReplies != false },
+          set: { a.book.headphoneReplies = $0; a.saveSafety() }))
+        Toggle("Allow safety voice on speaker", isOn: $a.book.speak).onChange(of: a.book.speak) {
           a.saveSafety()
         }
         Text("Off by default for discretion. Turn on if speaking aloud is safe.").font(.caption)

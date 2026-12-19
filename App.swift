@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreLocation
 import Network
+import MessageUI
 import SwiftUI
 
 @main struct SidekickApp: App {
@@ -38,6 +39,17 @@ struct Turn: Identifiable {
   @Published var book = SafetyBook()
   @Published var safetyActive = false
   @Published var safetySpeech = false
+  @Published var safetyPrompt = ""
+  @Published var reviewSOS = false
+  var manualSpeech = false
+  #if DEBUG
+  @Published var demoCaption = ""
+  @Published var demoLine = ""
+  @Published var demoStopped = false
+  @Published var demoMap: UIImage?
+  @Published var demoPacket: SOSDraft?
+  @Published var demoFootnote = "Synthetic incident · No one contacted"
+  #endif
   @Published var showTrail = false
   @Published var fetching = false
   @Published var safetySaved = true
@@ -53,6 +65,15 @@ struct Turn: Identifiable {
   private let timer = SpeechTimer()
   let album: Album
   let isRehearsal: Bool
+  var cameraAllowed: Bool {
+    #if DEBUG
+      if hardwareCheck { return true }
+    #endif
+    return !isRehearsal
+  }
+  #if DEBUG
+  var hardwareCheck = false
+  #endif
   @Published var addLocation = false
   @Published var automaticWeather = false
   var chatHistory = [String]()
@@ -239,12 +260,12 @@ struct Turn: Identifiable {
     var silent = false
     if safetyActive || Incident.starts(s) {
       if safetyActive && Capture.match(s)?.0 == .safety {
-        if !isRehearsal { await album.open(.safety, timed: true, incident: book.current?.id) }
+        if cameraAllowed { await album.open(.safety, timed: true, incident: book.current?.id) }
         return
       }
       let previous = safetyActive ? book.current : nil
       safetyTurn(s, begin: !safetyActive)
-      if !isRehearsal, book.autoPhoto == true, let item = book.current,
+      if cameraAllowed, book.autoPhoto == true, let item = book.current,
          item.shouldCapture(s, previous: previous) {
         feed.emit("Camera", "Safety capture", "Pursuit reported · enabled by user", online: connected)
         await album.open(.safety, timed: true, incident: item.id)
@@ -284,7 +305,7 @@ struct Turn: Identifiable {
       let answer: String
       if create {
         let timed = kind == .parking || kind == .spot || kind == .safety
-        if !isRehearsal {
+        if cameraAllowed {
           await album.open(kind, timed: timed, caption: kind == .parking || kind == .spot ? String(s.prefix(240)) : nil)
         }
         answer =
@@ -475,7 +496,11 @@ struct Turn: Identifiable {
 }
 
 struct Home: View {
+  #if DEBUG
+  @StateObject var a = Assistant(test: ProcessInfo.processInfo.arguments.contains { ["--rear-check", "--airpods-check", "--showcase"].contains($0) })
+  #else
   @StateObject var a = Assistant()
+  #endif
   @State var tab = 0
   @State var camera = false
   @State private var showTrace = false
@@ -535,6 +560,31 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--showcase") {
+            await a.conversationDemo(showcase: true)
+            return
+          }
+          if ProcessInfo.processInfo.arguments.contains("--airpods-check") {
+            await a.conversationDemo()
+            let test = Assistant(test: true)
+            await test.runSuite(liveMap: true)
+            if !a.demoStopped, let area = test.areas.first {
+              a.demoMap = a.mapCard(area)
+              a.demoLine = "Map saved · " + String(area.paths) + " paths. No message sent."
+            }
+            return
+          }
+          if ProcessInfo.processInfo.arguments.contains("--rear-check") {
+            await a.rearCheck()
+            return
+          }
+          if ProcessInfo.processInfo.arguments.contains("--silent-checks") {
+            await Assistant(test: true).runSuite(liveMap: false)
+            await Assistant(test: true).cameraChecks()
+            await Assistant(test: true).stressTests()
+            await Assistant(test: true).audioTests()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--camera-check") {
             await Assistant(test: true).cameraChecks()
             await Assistant(test: true).audioTests()
@@ -627,6 +677,41 @@ struct Home: View {
           a.voice.speaker.stopSpeaking(at: .immediate)
         }
       }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+        if a.safetySpeech && !a.book.speak && !a.manualSpeech && !Voice.privateOutput {
+          a.voice.speaker.stopSpeaking(at: .immediate)
+          a.safetySpeech = false
+        }
+      }
+      #if DEBUG
+      .overlay {
+        if !a.demoCaption.isEmpty {
+          VStack(alignment: .leading, spacing: 22) {
+            Label("SIDEKICK   /   PRIVATE REHEARSAL", systemImage: "airpodspro").font(.caption.bold()).foregroundStyle(Color.lime)
+            Spacer()
+            Text(a.demoCaption).font(.title.bold())
+            if let image = a.demoMap {
+              Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:260).clipShape(RoundedRectangle(cornerRadius:20))
+            }
+            Text(a.demoLine).font(.title3).fixedSize(horizontal:false,vertical:true)
+            Spacer()
+            Text(a.demoFootnote).font(.caption).foregroundStyle(Color.muted)
+            Button("Close rehearsal") { a.demoStopped = true; a.demoCaption = ""; a.pauseSafety() }.buttonStyle(.bordered)
+          }.padding(28).frame(maxWidth: .infinity,maxHeight: .infinity,alignment:.leading).background(Color.graphite.ignoresSafeArea()).foregroundStyle(Color.paper)
+          .sheet(item: $a.demoPacket) { packet in
+            MessagesSheet(draft: packet, completed: { result in
+              a.demoPacket = nil
+              a.demoCaption = result == .sent ? "Submitted to Messages" : "No confirmed send"
+              a.demoLine = result == .sent ? "Messages accepted the test. Delivery is unverified." : result == .cancelled ? "Test cancelled." : "Messages reported an error."
+              a.demoFootnote = "Synthetic rehearsal · No emergency service involved"
+              a.feed.emit("Safety", "Messages result", a.demoLine, online: false)
+            }, attached: {
+              a.feed.emit("Guard","Messages accepted JPEG","Test map attached · waiting for user",online:false)
+            }).interactiveDismissDisabled()
+          }
+        }
+      }
+      #endif
       .modifier(PhotoPresenter(a: a, album: a.album))
       .alert("On this phone", isPresented: $a.showPin) {
         Button("Hide") {}

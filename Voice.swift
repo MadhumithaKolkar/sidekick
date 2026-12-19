@@ -4,6 +4,13 @@ import SwiftUI
 import Vision
 
 @MainActor class Voice: ObservableObject {
+  static var privateOutput: Bool {
+    let ports = AVAudioSession.sharedInstance().currentRoute.outputs
+    return !ports.isEmpty && ports.allSatisfy {
+      $0.portType == .headphones || ($0.portName.lowercased().contains("airpods") &&
+        [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType))
+    }
+  }
   @Published var listening = false
   @Published var decoding = false
   @Published var method = ""

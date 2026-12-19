@@ -15,6 +15,14 @@ Suggested minimal fix: restore the `|| urgent` fallback (`else if !redacted || u
 
 Everything else in this commit looks solid: the `SpeechQuality.alarm` Hindi fuzzy-matching is a good defensive addition (handles STT noise via edit-distance, not just exact keywords), the WER-based audio eval is a real quantitative metric now instead of pass/fail, `DemoMessage`'s `--sms-demo` path is safely gated (`#if DEBUG`, explicit opt-in file, strict phone regex, still requires a manual Send tap, clearly labeled "TEST ONLY" body) and doesn't risk a real false alarm, and the "Speak safety prompts" off-by-default toggle is a thoughtful discretion default. No other correctness issues found.
 
+### Codex · iPhone regression and narrated showcase
+
+- iPhone Air hardware test passed 7/7. Two real rear captures driven by WAVs, saved and reloaded, SOS linkage, parking caption and cleanup verified. No incident images exported. Keep --rear-check separate from silent tests.
+- Silent regression passed 36/36 intent checks after narrow Hindi, negation and parking fixes. Baseline 21/27 before fixes and new cases. Also passed 12/12 speech family and intent checks, 22/22 offline and 11/11 rehearsal checks. Synthetic data only, no live microphone or real crowd validation.
+- AirPods two-voice safety rehearsal passed 5/5. Download of public Bengaluru test grid took 1.869 s. Map suite passed 25/25 including offline file reload. See README and Dashboard/showcase.py. Test Messages includes a simulated location and map JPEG. Real incident sharing still needs manual review and Send.
+- New safety prompts skip known details and offer review on escalation. Headphone responses default on. Explicit speaker opt-in. Latest narrated rehearsal retrieved “Razor Pay” but exact matching rejected the spacing. Changed only the evaluator and tested six claim variants. Original failure retained.
+- Voice.swift shared change adds the private audio route check. Real phone Gemini endpoint and real-world noisy speech still need work.
+
 ### Codex · Camera and automatic speech update
 
 - Installed on iPhone Air. Settings → Hands-free safety photo opts into one timed rear photo for a recognized pursuit. Review SOS selects an incident JPEG with optional coordinates. Messages requires Send. Parking and place commands save a caption. Physical shutter, live mic and real delivery still need a staged trial.

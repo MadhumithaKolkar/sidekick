@@ -73,3 +73,15 @@ Every reply in Talk includes the route and its reason. Weather is the only exter
 For a live example, launch with the simulator argument --show-routing. This submits two local questions followed by a weather question and waits for your choice. The separate --rehearse test exercises both skipping and accepting the request.
 
 <img src="docs/welcome.png" width="320" alt="Voice home screen"> <img src="docs/routing.png" width="320" alt="Two local answers and the live weather routing decision">
+
+## Repeatable iPhone rehearsals
+
+Use an unlocked paired development iPhone with the Debug build. Replace DEVICE_ID with its identifier from `xcrun devicectl list devices`. Run these commands from the repo root. Launching a rehearsal replaces the running app session.
+
+- Run `bash Dashboard/silent-phone.sh DEVICE_ID` to synthesize audio directly to WAV files on the Mac, copy the fixtures, and exercise local recognition, decisions, camera storage with a generated image, and the 15-turn offline suite. No playback, camera hardware, messaging, real location or microphone is needed.
+- For a supervised hardware test, first run the silent setup. Point the phone at a blank surface. Launch Debug with `--rear-check` only when ready for two actual rear-camera shots. It uses the pursuit and parking recordings, verifies their JPEGs and associations, and deletes both test photos on normal completion. The shutter may be audible. Never aim this test at bystanders.
+- For private audio, connect AirPods or wired headphones. Run `bash Dashboard/conversation.sh` and copy build/Conversation to Documents/Conversation in the app container using devicectl. Launch with `--airpods-check` for the four-turn audio rehearsal followed by a real map download for a public Bengaluru grid. The offline check switches off network use in Sidekick and reads the map from disk. It does not toggle iOS airplane mode.
+- Once the test grid is cached, `python3 Dashboard/showcase.py DEVICE_ID` renders a caller voice, prompts for your own test recipient without echoing it, and launches the narrated walkthrough. It runs recognition from files. Its poster test injects sample text at the OCR boundary. Its JPEG is a rendered map with a simulated location. Check the draft before tapping Send. iOS or carrier charges can apply. Messages acceptance cannot verify delivery.
+- Run `python3 Dashboard/phone.py DEVICE_ID` and `python3 Dashboard/server.py --folder build/PhoneTraces --port 8767` in separate terminals. The reader polls paired-device traces. If disconnected, it shows the last successful sync. Reopen normally after a Debug rehearsal for normal use.
+
+Synthetic fixtures exercise a limited set of voices, commands and acoustic conditions. The decision checks allow some transcription errors. They cannot establish real-world speech accuracy, performance on a crowded train, or reliable emergency delivery.
