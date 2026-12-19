@@ -16,6 +16,12 @@ struct EvaluationEvent: Codable {
     _ kind: String, _ action: String, _ reason: String, online: Bool, remote: Bool = false,
     ms: Int? = nil, status: String = "observed", cost: Double = 0
   ) {
+    if suite == "Live" && kind == "Turn" {
+      Task {
+        do { try await QualityStore.shared.add(failed:status == "failed",remote:remote,ms:ms) }
+        catch { failure = "Local quality report could not be saved." }
+      }
+    }
     index += 1
     let entry = EvaluationEvent(
       id: UUID().uuidString, run: run, suite: suite, time: Date().timeIntervalSince1970,

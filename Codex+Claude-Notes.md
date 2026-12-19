@@ -6,6 +6,10 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Local quality and model boundary
+- The production classifier is hybrid. Engine.classify and Router.intent use rules. Dashboard/train_intent.py fits ridge weights in IntentModel.json. OfflineIntent.predict runs inference via Policy.assess and App.submit. Only the local check-in can be triggered by the learned signal. The network policy remains deterministic.
+- Activity → Offline quality review saves aggregate windows of five live turns. Compare two groups locally. Dashboard Live evals / Offline evals → Quality report recomputes over available traces. Synthetic examples are separate. No team upload. Test with swiftc LocalQuality.swift Tests/Quality/main.swift -o build/quality-tests && build/quality-tests.
+
 ### Codex · Offline intent, judge checks and SOS
 - Dashboard /#intent compares actual completed Offline intent runs, with per-phrase filters, p95 and model inventory. Keep the diagnostic format in Eval.swift and Dashboard/app.js in sync.
 - OfflineIntent.swift loads IntentModel.json (59,647 bytes, 122 synthetic training phrases). Rebuild with Dashboard/train_intent.py and NumPy. Only suggest local safety checks on inferred concern. Keep privacy and actions gated separately. This model reads text, not vocal emotion.

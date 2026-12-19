@@ -2,14 +2,15 @@
 <aside><header><svg viewBox="0 0 36 36" width="36" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 14v8M11 8v20M18 3v30M25 11v14M32 15v6"/></svg>Sidekick</header>
 <div class="eyebrow">Evaluation studio</div>
 <button id="live"><i></i> Follow live session</button>
-<div class="small">RUN HISTORY</div><div id="runs"></div>
+<div class="small" id="historyTitle">RUN HISTORY</div><div id="runs"></div>
 <footer><b id="connection">Connecting…</b><p>Local events only. No raw speech, notes, photos or coordinates.</p></footer></aside>
 <main>
+<div class="modeRow"><div role="group" aria-label="Evaluation source"><button data-mode="live">Live evals</button><button data-mode="offline">Offline evals</button></div><span class="sub" id="scope"></span></div>
 <div class="top"><div><div class="small" id="meta">DEVICE EVALUATION</div><h1 id="title">Waiting for traces</h1></div>
 <div id="actions"><button id="offline">▶ &nbsp;Run offline</button><button id="audio">Speech suite</button><button id="map">Run with live map ↗</button></div></div>
 <div id="notice" role="status"></div><div id="metrics"></div>
 <section id="timeline"></section>
-<div class="tabs"><button class="sel" data-tab="trace">Conversation</button><button data-tab="checks">Checks</button><button data-tab="compare">Regression</button><button data-tab="intent">Offline intent</button><button data-tab="evidence">Judge checks</button><span></span><button id="export">Export JSON ↓</button></div>
+<div class="tabs"><button data-tab="quality">Quality report</button><button class="sel" data-tab="trace">Conversation</button><button data-tab="checks">Checks</button><button data-tab="compare">Regression</button><button data-tab="intent">Offline intent</button><button data-tab="evidence">Judge checks</button><span></span><button id="export">Export JSON ↓</button></div>
 <div id="pane"></div>
 <p class="sub">Device time covers processing after submission. Speech start is measured separately. Estimated paid equivalent at ₹100/USD. Failed plans reserve 5p. Free endpoints count as ₹0. Network loss in test suites is simulated.</p>
 </main></body></html>

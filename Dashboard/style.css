@@ -21,3 +21,9 @@ table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}td,th{p
 .intentBar strong{text-align:right}
 #pane details{margin-top:20px;padding:16px;background:var(--panel);border-radius:16px}
 #pane summary{cursor:pointer;color:var(--lime);font-weight:700}
+[hidden]{display:none!important}
+.modeRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:20px}
+.modeRow div{display:flex;background:var(--panel);padding:4px;border-radius:16px}
+.modeRow button{background:transparent;border:0;color:var(--muted);padding:10px 20px}
+.modeRow button[aria-pressed=true]{background:var(--lime);color:var(--bg)}
+.qualityFlag{padding:14px;background:var(--panel);border-left:3px solid var(--amber);border-radius:6px}

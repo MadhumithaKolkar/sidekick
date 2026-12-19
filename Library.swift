@@ -113,6 +113,7 @@ struct Library: View {
         metric("Cloud", String(cloud), .gold)
         metric("Est. cost", a.costLabel, .paper)
       }
+      QualityCard()
       Text("Routing history").eyebrow()
       Picker("Filter", selection: $filter) {
         Text("All").tag(0)
@@ -297,6 +298,43 @@ private struct NoteEditor: View {
           }
           Button("Cancel", role: .cancel) {}
         }
+    }
+  }
+}
+
+private struct QualityCard: View {
+  @State private var saved = LocalQuality()
+  @State private var demo = false
+  @State private var unavailable = false
+  private var report: LocalQuality { demo ? .demo : saved }
+  var body: some View {
+    VStack(alignment:.leading,spacing:12) {
+      Label("Offline quality review",systemImage:"chart.bar.xaxis").font(.studio(18))
+      Picker("Data",selection:$demo) {
+        Text("Live turns").tag(false)
+        Text("Synthetic demo").tag(true)
+      }.pickerStyle(.segmented)
+      if demo { Text("Synthetic example · never saved").foregroundStyle(Color.gold) }
+      if unavailable && !demo { Text("Couldn’t read the saved report.") }
+      else {
+        if let w = report.latest {
+          Text("Last 5 turns").eyebrow()
+          Text("\(w.failures) failed  ·  \(w.slow)/\(w.timed) slow local  ·  \(w.cloud) cloud").font(.studio(14))
+          if report.previous == nil { Text("Collecting the next five turns for comparison.") }
+          if report.findings.isEmpty { Text("No repeated issues flagged.") }
+          ForEach(report.findings,id:\.self) { issue in
+            Text(issue).foregroundStyle(Color.gold).font(.footnote)
+          }
+        }
+        if !demo {
+          ProgressView(value:Double(saved.collecting.turns),total:5).tint(Color.lime)
+          Text("\(saved.collecting.turns)/5 turns toward the next report")
+        }
+      }
+      Text("Reviewed locally every five turns. Slow means at least 1.5 seconds of local processing. Only counts are saved in this report. Team sharing is off.").foregroundStyle(Color.muted).font(.caption)
+    }.card().task {
+      do { saved = try await QualityStore.shared.read() }
+      catch { unavailable = true }
     }
   }
 }

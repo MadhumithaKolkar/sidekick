@@ -17,6 +17,7 @@
 		37DD52C439C3489E833DED11 /* Prompts in Resources */ = {isa = PBXBuildFile; fileRef = 436B4124013D4523AC984F2D /* Prompts */; };
 		35440B5F80DA5FAF4736691E /* Trail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8983C32C464531BE6691A7EC /* Trail.swift */; };
 		56D568CFB932B7CC3424DDA1 /* Policy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA0E1DAD56534FA537CBC7C /* Policy.swift */; };
+		69B423AFB932B7CC3424DDA1 /* LocalQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88A0E1DAD56534FA537CBC7C /* LocalQuality.swift */; };
 		29D568CFB932B7CC3424DDA1 /* OfflineIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A0E1DAD56534FA537CBC7C /* OfflineIntent.swift */; };
 		5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */ = {isa = PBXBuildFile; fileRef = 0FCB39EBB832BDFF966B18F6 /* sidekick.gguf */; };
 		6276519874FDCD0C3906F0C5 /* Hearing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D833C864CEDBC598D3DF029 /* Hearing.swift */; };
@@ -77,6 +78,7 @@
 		5D833C864CEDBC598D3DF029 /* Hearing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Hearing.swift; sourceTree = "<group>"; };
 		8983C32C464531BE6691A7EC /* Trail.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Trail.swift; sourceTree = "<group>"; };
 		9BA0E1DAD56534FA537CBC7C /* Policy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Policy.swift; sourceTree = "<group>"; };
+		88A0E1DAD56534FA537CBC7C /* LocalQuality.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalQuality.swift; sourceTree = "<group>"; };
 		30A0E1DAD56534FA537CBC7C /* OfflineIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineIntent.swift; sourceTree = "<group>"; };
 		9C56D1E7A42D21382E6963BF /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		9F313F1E0A7462F22E12B086 /* SpeechBridge.c */ = {isa = PBXFileReference; includeInIndex = 1; path = SpeechBridge.c; sourceTree = "<group>"; };
@@ -141,6 +143,7 @@
 				436B4124013D4523AC984F2D /* Prompts */,
 				2C60346C09E05100D85E80CC /* LocalModel.swift */,
 				9BA0E1DAD56534FA537CBC7C /* Policy.swift */,
+				88A0E1DAD56534FA537CBC7C /* LocalQuality.swift */,
 				30A0E1DAD56534FA537CBC7C /* OfflineIntent.swift */,
 				E847436BC3F71BF9746FC59F /* Places.swift */,
 				0FCB39EBB832BDFF966B18F6 /* sidekick.gguf */,
@@ -246,6 +249,7 @@
 				1C1B994A95A75896FB934DAF /* Library.swift in Sources */,
 				CB3CC7BE018AB889528A7781 /* LocalModel.swift in Sources */,
 				56D568CFB932B7CC3424DDA1 /* Policy.swift in Sources */,
+				69B423AFB932B7CC3424DDA1 /* LocalQuality.swift in Sources */,
 				29D568CFB932B7CC3424DDA1 /* OfflineIntent.swift in Sources */,
 				964A7821E5C63BBC04D397DE /* Places.swift in Sources */,
 				E9578E94D090668B2DD6629F /* Safety.swift in Sources */,

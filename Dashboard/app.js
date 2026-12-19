@@ -18,10 +18,61 @@ const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'
 const pill=(s,type='')=>'<span class="pill '+type+'">'+esc(s)+'</span>';
 const status=t=>pill(t,t==='passed'?'good':t==='failed'?'bad':'');
 const label=r=>esc(name(r))+' · '+esc(date(r));
+let mode='offline',preview=false,remembered=null;
+const complete=r=>r.some(e=>e.kind==='Run'&&e.action==='Complete');
+const liveRun=r=>name(r)==='Live';
+const historyForMode=()=>runs.filter(r=>mode==='live'?liveRun(r):!liveRun(r)&&complete(r));
+function switchMode(next){
+ if(mode==='offline'&&current()&&!liveRun(current()))remembered=active;
+ mode=next;follow=mode==='live';preview=false;jump=false;
+ const list=historyForMode();
+ const target=follow?(list.find(r=>turns(r).length)||list[0]):(list.find(r=>id(r)===remembered)||list[0]);
+ if(target)select(id(target));else{active=null;show()}
+}
+function qualityPanel(){
+ const data=preview?Array.from({length:10},(_,i)=>({status:i>=8?'failed':'observed',route:i>=8?'Cloud':'Local',ms:i>=6?1800:300})):
+  runs.filter(liveRun).flatMap(turns).sort((a,b)=>a.time-b.time);
+ const end=data.length-data.length%5;
+ const summary=items=>{
+  const timed=items.filter(x=>x.route==='Local'&&x.ms>0);
+  return {failed:items.filter(x=>x.status==='failed').length,cloud:cloud(items).length,slow:timed.filter(x=>x.ms>=1500).length,timed:timed.length}
+ };
+ const now=end>=5?summary(data.slice(end-5,end)):null,prior=end>=10?summary(data.slice(end-10,end-5)):null;
+ const flags=[];
+ if(now?.failed>=2)flags.push('Repeated failures. Replay the routing and safety suites.');
+ if(now?.slow>=2)flags.push('Repeated slow turns. Check model warm-up and playback timing.');
+ if(prior){
+  if(now.failed-prior.failed>=2)flags.push('Failures increased by '+(now.failed-prior.failed)+' turns.');
+  if(now.cloud-prior.cloud>=2)flags.push('Cloud use rose. Review which requests needed fresh data.');
+  if(now.timed>=3&&prior.timed>=3&&now.slow/now.timed-prior.slow/prior.timed>=.4)flags.push('Slow local turns rose by at least 40 percentage points.');
+ }
+ const row=(title,w)=>'<tr><td>'+title+'</td><td>'+w.failed+' / 5</td><td>'+w.slow+' / '+w.timed+'</td><td>'+w.cloud+' / 5</td></tr>';
+ $('title').textContent='Offline quality review';
+ $('meta').textContent=preview?'SYNTHETIC DEMO · EXCLUDED FROM LIVE HISTORY':'LOCAL ANALYSIS · AVAILABLE LIVE TRACES';
+ $('metrics').innerHTML=metric('Turns reviewed',data.length,preview?'Synthetic only':'Recorded live turns')+metric('Completed groups',end/5,'Five turns each')+metric('Signals',now?flags.length:'—','Review suggested')+metric('Team sharing','Off','No uploads');
+ $('timeline').innerHTML='<div class="line"><h2>'+(preview?'Synthetic regression demo':'Local review of live turns')+'</h2><button data-preview="toggle">'+(preview?'Return to live data':'Show synthetic demo')+'</button></div>'+
+ (now?table(['Window','Failed','Slow local','Cloud'],[...(prior?[row('Previous',prior)]:[]),row('Latest',now)]):'')+
+ '<p class="sub">'+(preview?'Illustrative failures and latency. These results are never saved.':(data.length%5)+'/5 turns toward the next report. '+(prior?'Comparing the last two complete groups.':'Two groups are needed for comparison.'))+'</p>';
+ $('pane').innerHTML='<h2>Review suggestions</h2>'+(flags.length?flags.map(x=>'<p class="qualityFlag">'+x+'</p>').join(''):'<p class="sub">'+(now?'No repeated issues flagged.':'Collect five live turns to start the review.')+'</p>')+
+ '<p class="sub">Slow local turns take at least 1.5 seconds of processing. Repeated means twice in five turns. These signals cannot establish answer correctness. The desktop recomputes counts from available traces, which may differ from the phone.</p><p>Sidekick prepares aggregate reports on the phone every five live turns. Team sharing is off. Nothing is uploaded.</p>';
+}
+
 function show(){
- const r=current();if(!r)return;
+ const r=current(),live=mode==='live';
+ document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+ document.querySelectorAll('[data-tab]').forEach(b=>b.hidden=live&&b.dataset.tab!=='trace');
+ $('historyTitle').textContent=live?'LIVE SESSIONS':'COMPLETED RUNS';
+ $('scope').textContent=live?'Recorded conversations · local traces':'Completed tests · local analysis';
+ $('export').hidden=view==='quality'||!r;
+ $('live').hidden=!live;
  $('live').classList.toggle('active',follow);
- $('runs').innerHTML=runs.map(t=>'<button data-id="'+esc(id(t))+'" class="'+(t===r?'active':'')+'">'+esc(name(t))+'<small>'+esc(date(t))+' · '+(checks(t).length?passes(t)+'/'+checks(t).length:turns(t).length+' turns')+'</small></button>').join('');
+ $('runs').innerHTML=historyForMode().map(t=>'<button data-id="'+esc(id(t))+'" class="'+(t===r?'active':'')+'">'+esc(name(t))+'<small>'+esc(date(t))+' · '+(checks(t).length?passes(t)+'/'+checks(t).length:turns(t).length+' turns')+'</small></button>').join('');
+ if(!r||view==='quality'){
+  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',view===b.dataset.tab));
+  if(view==='quality'&&!live){qualityPanel();return}
+  $('title').textContent=live?'Waiting for live turns':'No completed evaluations';
+  $('meta').textContent='LOCAL TRACES';$('metrics').innerHTML='';$('timeline').textContent=live?'Start a conversation in Sidekick.':'Run the offline suite to populate history.';$('pane').innerHTML='';return
+ }
  $('title').textContent=name(r)==='Live'?'Live conversation':name(r);
  $('meta').textContent='Run '+active.slice(0,7)+'   /   '+date(r);
  let tests=checks(r),calls=cloud(r),timeline=r.filter(t=>['Map','Turn'].includes(t.kind));
@@ -83,14 +134,16 @@ function select(run){active=run;selected=base=null;filter='All';intentFilter='al
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
+ if(d.mode){switchMode(d.mode);return}
+ if(d.preview){preview=!preview;show();return}
  if(d.inspect){follow=false;active=d.inspect;view='checks';base=selected=null;show();return}
  if(d.id){follow=false;select(d.id)}
  if(d.intent){intentFilter=d.intent;show();return}
- if(d.tab){if(d.tab==='intent')pickIntent();else view=d.tab;show()}
+ if(d.tab){preview=false;if(d.tab==='intent')pickIntent();else view=d.tab;show()}
  if(d.filter){filter=d.filter;selected=null;show()}
  if(d.step){selected=Number(d.step);filter='All';view='trace';show();$('step'+selected)?.scrollIntoView({block:'center',behavior:'smooth'})}
 };
-$('live').onclick=()=>{follow=true;const r=runs.find(t=>name(t)==='Live');if(r)select(id(r));else $('notice').textContent='Launch Sidekick in the simulator to start a live session.'};
+$('live').onclick=()=>{follow=true;const r=runs.find(liveRun);if(r)select(id(r));else $('notice').textContent='Launch Sidekick in the simulator to start a live session.'};
 $('export').onclick=()=>{if(!current())return;let a=document.createElement('a');a.download='sidekick-'+active.slice(0,7)+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(current(),null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 async function run(mode){
  try{let res=await fetch('/run/'+mode,{method:'POST',headers:{'X-Sidekick':'eval'}});if(!res.ok)throw Error();follow=false;jump=true;$('notice').textContent='Queued. Keep the debug simulator open outside safety mode.'}
@@ -106,15 +159,14 @@ async function poll(){
  for(const e of obj.events){if(!grouped.has(e.run))grouped.set(e.run,[]);grouped.get(e.run).push(e)}
  runs=[...grouped.values()].sort((a,b)=>b[0].time-a[0].time);
  $('actions').hidden=obj.readOnly;
- if(jump&&!obj.queued&&runs[0]&&name(runs[0])!=='Live'){select(id(runs[0]));jump=false;view='checks';$('notice').textContent=''}
- if(follow)active=runs.find(t=>name(t)==='Live')?.[0].run;
- if(!current()){
-   active=(runs.find(t=>checks(t).length)||runs[0])?.[0].run;
-   if(current() && checks(current()).length && !turns(current()).length) view='checks';
+ if(jump&&!obj.queued&&runs[0]&&!liveRun(runs[0])&&complete(runs[0])){mode='offline';select(id(runs[0]));jump=false;$('notice').textContent=''}
+ if(follow){const latest=runs.find(t=>liveRun(t)&&turns(t).length)||runs.find(liveRun);if(latest)active=id(latest)}
+ if(!current()||liveRun(current())!==(mode==='live')){
+   const list=historyForMode();active=list[0]?.[0].run;
+   if(view!=='quality') view=mode==='offline'?'checks':'trace';
  }
  if(openIntent&&runs.length){pickIntent();openIntent=false}
- if(!runs.length){$('title').textContent='Launch Sidekick';$('notice').textContent='Waiting for the simulator to produce events.'}
- else show()
+ show()
  }
  }catch{$('connection').textContent='Local reader disconnected';prev=''}
  setTimeout(poll,350)
@@ -126,6 +178,7 @@ function pickIntent(){
  if(target)active=id(target);
  follow=false;view='intent';intentFilter='all';
 }
+if(globalThis.location?.hash==='#quality')view='quality';
 poll();
 
 // Parse only the fixed diagnostic fields emitted by Eval.swift intentTests.

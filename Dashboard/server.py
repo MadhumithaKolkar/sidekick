@@ -37,7 +37,7 @@ def reconnect():
 def snapshot():
     reconnect()
     out=[]
-    for f in sorted(data.glob("*.jsonl"),key=lambda p:p.stat().st_mtime,reverse=True)[:80]:
+    for f in sorted(data.glob("*.jsonl"),key=lambda p:p.stat().st_mtime,reverse=True)[:200]:
         if f.is_symlink() or len(f.stem)!=36: continue
         try:
             with f.open() as lines:
