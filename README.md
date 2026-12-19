@@ -1,12 +1,15 @@
 # <img src="Assets.xcassets/AppIcon.appiconset/Sidekick.png" width="36" alt=""> Sidekick
 
 <p align="center">
-  <img src="docs/metro-offline.png" width="290" alt="Offline simulator run showing a saved Bengaluru map and a question about nearby help">
-  &nbsp;
-  <img src="docs/metro-draft.png" width="290" alt="After reconnecting, the same incident has an unsent SOS draft and a simulated photo stored locally">
+  <a href="docs/welcome.png"><img src="docs/welcome.png" width="23%" alt="Sidekick home screen with the Talk to Sidekick card"></a>
+  <a href="docs/routing.png"><img src="docs/routing.png" width="23%" alt="Local answers and a prompt to approve a live weather request"></a>
+  <a href="docs/metro-offline.png"><img src="docs/metro-offline.png" width="23%" alt="Offline safety conversation with a cached Bengaluru map"></a>
+  <a href="docs/metro-draft.png"><img src="docs/metro-draft.png" width="23%" alt="Unsent SOS draft after reconnecting, with a simulated photo stored locally"></a>
 </p>
 
-*Simulator walkthrough with synthetic speech, a cached map, simulated connectivity and a mock camera. The alert stays in draft.*
+*Home · Local and cloud routing · Offline safety check · SOS draft*
+
+The last two screens show a simulator walkthrough with synthetic speech, a cached map, simulated connectivity and a mock camera. The alert stays in draft.
 
 **An offline-first iPhone voice assistant for the moments you lose signal.**
 
