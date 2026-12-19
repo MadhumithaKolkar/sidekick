@@ -361,7 +361,7 @@ struct Home: View {
           }
         }.navigationTitle("Settings")
       }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(3)
-    }.tint(teal)
+    }.tint(Color(red:0.41,green:0.96,blue:0.84)).preferredColorScheme(.dark)
       .task {
         #if targetEnvironment(simulator)
           if ProcessInfo.processInfo.arguments.contains("--show-routing") && a.turns.isEmpty {
@@ -408,139 +408,6 @@ struct Home: View {
       } message: {
         Text("Local demo only. Nobody will be contacted.")
       }
-  }
-}
-struct Talk: View {
-  @ObservedObject var a: Assistant
-  @ObservedObject var v: Voice
-  @Binding var camera: Bool
-  var body: some View {
-    VStack(spacing: 12) {
-      HStack {
-        Text("Sidekick").font(.title.bold())
-        Spacer()
-        Label(
-          a.simulate ? "Offline demo" : a.connected ? "Online" : "Offline",
-          systemImage: a.connected ? "wifi" : "wifi.slash")
-        Text("₹0").bold()
-      }.font(.caption).padding(.horizontal)
-      ScrollViewReader { proxy in
-        ScrollView {
-          VStack(spacing: 16) {
-            if a.turns.isEmpty && !a.busy {
-              ZStack {
-                ForEach(1...3, id: \.self) { i in
-                  Circle().fill(teal.opacity(0.09)).frame(width: CGFloat(i * 48))
-                }
-                Image(systemName: "waveform").font(.system(size: 48, weight: .medium))
-                  .foregroundStyle(teal)
-              }.padding(.top, 18)
-              Text("No signal? Still here.").font(.title2.bold())
-              Text("Speak or type. Your words stay on this phone.").font(.subheadline)
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-              ForEach(
-                [
-                  "Remember that Priya works at Razorpay", "What’s the weather in Delhi?",
-                  "I landed safely",
-                ], id: \.self
-              ) { s in
-                Button {
-                  a.draft = s
-                } label: {
-                  HStack {
-                    Text(s).multilineTextAlignment(.leading)
-                    Spacer()
-                    Image(systemName: "arrow.up.left")
-                  }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 18))
-                }
-              }
-            }
-            ForEach(a.turns) { t in
-              if !t.input.isEmpty {
-                Text(t.input).padding(14).background(teal, in: RoundedRectangle(cornerRadius: 19))
-                  .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .trailing)
-              }
-              VStack(alignment: .leading, spacing: 6) {
-                Label(t.decision, systemImage: t.cloud ? "cloud" : "iphone").font(
-                  .caption.weight(.semibold)
-                ).foregroundStyle(t.cloud ? Color.indigo : teal)
-                Text(t.answer)
-              }.padding(14).background(
-                .background, in: RoundedRectangle(cornerRadius: 19)
-              ).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if a.busy {
-              Text(a.currentQuestion).padding(12).background(
-                teal, in: RoundedRectangle(cornerRadius: 18)
-              ).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            Color.clear.frame(height: 1).id("end")
-          }.padding(.horizontal)
-        }.onChange(of: a.busy) { proxy.scrollTo("end") }.onChange(of: a.turns.count) {
-          proxy.scrollTo("end")
-        }
-      }
-      if let c = a.proposal {
-        VStack(alignment: .leading, spacing: 9) {
-          Label("Cloud needed · Live weather", systemImage: "cloud").font(.headline)
-            .foregroundStyle(.indigo)
-          Text(
-            "Check \(String(describing:c))’s current temperature? Only preset city coordinates go to Open-Meteo."
-          )
-          .font(.subheadline)
-          HStack {
-            Button("Stay local") { a.decide(false) }.buttonStyle(.bordered)
-            Spacer()
-            Button("Call once · ₹0") { a.decide(true) }.buttonStyle(.borderedProminent).tint(
-              .indigo)
-          }
-        }.padding().background(.background, in: RoundedRectangle(cornerRadius: 20)).padding(
-          .horizontal)
-      } else if a.busy {
-        ProgressView(a.status).font(.caption)
-      } else {
-        Label("On device by default", systemImage: "iphone").font(.caption.weight(.medium))
-          .foregroundStyle(teal)
-      }
-      HStack {
-        Button {
-          Task {
-            guard UIImagePickerController.isSourceTypeAvailable(.camera),
-              await AVCaptureDevice.requestAccess(for: .video)
-            else {
-              a.error = "Camera unavailable. Check Settings or use a physical phone."
-              return
-            }
-            camera = true
-          }
-        } label: {
-          Image(systemName: "camera")
-        }.accessibilityLabel("Read a sign")
-        TextField(v.listening ? "Listening…" : "Ask Sidekick", text: $a.draft, axis: .vertical)
-          .lineLimit(1...4).autocorrectionDisabled()
-        Button {
-          Task {
-            if v.listening {
-              v.stop()
-            } else {
-              await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
-            }
-          }
-        } label: {
-          Image(systemName: v.listening ? "stop.circle.fill" : "mic.fill").foregroundStyle(
-            v.listening ? .red : teal)
-        }.accessibilityLabel(v.listening ? "Stop" : "Speak")
-        Button {
-          Task { await a.submit() }
-        } label: {
-          Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
-        }.disabled(a.draft.isEmpty).accessibilityLabel("Send")
-      }.disabled(a.busy).padding(12).background(.background, in: RoundedRectangle(cornerRadius: 26))
-        .padding(.horizontal)
-    }.padding(.vertical, 10).background(
-      LinearGradient(
-        colors: [teal.opacity(0.12), Color(uiColor: .systemGroupedBackground)], startPoint: .top,
-        endPoint: .bottom))
   }
 }
 #if targetEnvironment(simulator)

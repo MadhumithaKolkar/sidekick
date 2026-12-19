@@ -60,4 +60,4 @@ Every reply in Talk includes the route and its reason. Weather is the only exter
 
 For a live example, launch with the simulator argument --show-routing. This submits two local questions followed by a weather question and waits for your choice. The separate --rehearse test exercises both skipping and accepting the request.
 
-<img src="docs/routing.png" width="320" alt="Two local answers and the live weather routing decision">
+<img src="docs/welcome.png" width="320" alt="Voice home screen"> <img src="docs/routing.png" width="320" alt="Two local answers and the live weather routing decision">

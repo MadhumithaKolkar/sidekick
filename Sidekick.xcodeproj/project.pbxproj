@@ -10,6 +10,7 @@
 		1942CB53AEABA738155A841A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 168861D20ED39137B1C6BE98 /* Foundation.framework */; };
 		62A4C2E35D48052873F25674 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C606C1DF3E91BD5B1588FAA8 /* Voice.swift */; };
 		9E5C41A1B4E93B76A82F4553 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C56D1E7A42D21382E6963BF /* App.swift */; };
+		BB5C41A1B4E93B76A82F4553 /* Talk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56D1E7A42D21382E6963BF /* Talk.swift */; };
 		B38396D8A2467098C0D15D16 /* Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5247A55D1C1BB0ED645049FE /* Engine.swift */; };
 /* End PBXBuildFile section */
 
@@ -17,6 +18,7 @@
 		168861D20ED39137B1C6BE98 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		5247A55D1C1BB0ED645049FE /* Engine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Engine.swift; sourceTree = "<group>"; };
 		9C56D1E7A42D21382E6963BF /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		CC56D1E7A42D21382E6963BF /* Talk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Talk.swift; sourceTree = "<group>"; };
 		A3A463B14E913DA8A762F857 /* Sidekick.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sidekick.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C606C1DF3E91BD5B1588FAA8 /* Voice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -55,6 +57,7 @@
 				3426134720C4852D5E8CF99F /* Products */,
 				9E5D3445AF9E1E15607B53DA /* Frameworks */,
 				9C56D1E7A42D21382E6963BF /* App.swift */,
+				CC56D1E7A42D21382E6963BF /* Talk.swift */,
 				5247A55D1C1BB0ED645049FE /* Engine.swift */,
 				C606C1DF3E91BD5B1588FAA8 /* Voice.swift */,
 			);
@@ -133,6 +136,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9E5C41A1B4E93B76A82F4553 /* App.swift in Sources */,
+				BB5C41A1B4E93B76A82F4553 /* Talk.swift in Sources */,
 				B38396D8A2467098C0D15D16 /* Engine.swift in Sources */,
 				62A4C2E35D48052873F25674 /* Voice.swift in Sources */,
 			);

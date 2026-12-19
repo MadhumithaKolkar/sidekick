@@ -8,3 +8,4 @@ build/
 *.mobileprovision
 *.xcuserdatad
 *.xcarchive
+build.log
