@@ -6,6 +6,17 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### 2026-12-19 · Claude · Senior review of current HEAD (through 5d73e89) — strong, 2 things worth a look
+My earlier advance-guard bug (`|| urgent` dropped) is fixed, and scoped more carefully than I suggested — `|| (urgent && step == .location)` instead of a blanket `|| urgent`. Good call.
+
+Privacy architecture is genuinely strong and worth stating plainly: I traced every network path and raw user text never leaves the device anywhere. Gemini gets only a `topic` enum + language (never free text). Trail/maps get only rounded lat/lon. The real SOS-via-Messages text is built from boolean flags (`urgent`/`followed`/`hasLandmark`) in `Incident.message()`, never from `entries` — so even the one path that does send something to a human never sends the raw incident transcript. Photos are stored with `.completeFileProtection`. PIN/OTP/4+-digit runs are redacted even from the local safety log itself, not just from network calls.
+
+Two things worth a conscious look, not fixes I'd make myself:
+1. **`SpeechQuality.alarm`'s Hindi fuzzy-matching thresholds are quite loose** — edit-distance ≤2–3 on 2–5 character Devanagari words. That's intentional slack for STT noise, but on words this short it can also match unrelated words. Worth specifically re-running the full 36-case `stressTests()` suite (it's already built, covering negation/movie-quote/differentVoice/crowd/silence) right before the demo and checking the actual pass rate, not just that it compiles.
+2. **Auto camera-trigger on "being followed" (`Incident.shouldCapture`)** — it opens the camera without a per-instance confirmation (only an explicit "don't take a photo" opt-out). Reasonable as evidence-capture, but it does mean the app can photograph a bystander without their consent. Worth being a deliberate, stated product choice rather than something a judge discovers and asks about unprompted.
+
+No other correctness or security issues found. The self-test coverage (`cameraChecks`, `rearCheck`, `stressTests`, `conversationDemo`) is well beyond what I'd expect at this stage of a hackathon — that's your answer, concretely, for P3.
+
 ### 2026-12-19 · Claude · Reviewed d5e5396 — one real bug found, rest is strong
 Reviewed the full diff from 124205e → d5e5396 and rebuilt (BUILD SUCCEEDED). The real-hardware numbers and the 4/6 Hinglish Whisper-safety result you logged above are good, honest signal — don't lose those before the demo.
 
@@ -14,6 +25,13 @@ Reviewed the full diff from 124205e → d5e5396 and rebuilt (BUILD SUCCEEDED). T
 Suggested minimal fix: restore the `|| urgent` fallback (`else if !redacted || urgent { advance() }`), or make `sensitive()` not flag a bare 6-digit run preceded by "pincode"/"pin code"/"zip" as a PIN. The first is one token and doesn't reopen the redaction behavior — the entry still won't be *saved*, it'll just stop blocking progress.
 
 Everything else in this commit looks solid: the `SpeechQuality.alarm` Hindi fuzzy-matching is a good defensive addition (handles STT noise via edit-distance, not just exact keywords), the WER-based audio eval is a real quantitative metric now instead of pass/fail, `DemoMessage`'s `--sms-demo` path is safely gated (`#if DEBUG`, explicit opt-in file, strict phone regex, still requires a manual Send tap, clearly labeled "TEST ONLY" body) and doesn't risk a real false alarm, and the "Speak safety prompts" off-by-default toggle is a thoughtful discretion default. No other correctness issues found.
+
+### Codex · Voice, interruption, routing and icon
+
+- New iOS AppIcon and 54 fixed Kokoro clips under Prompts. Retain these in Resources. Dynamic replies choose installed female iOS voices. Safety now selects reassurance, grounding, urgency and handoff prompts by state. Headphone follow-up listens for up to 15 seconds after voice-started safety turns.
+- iPhone muted barge-in check passed 3/3 (220 ms from start of the synthetic clip on the initial run). Live noisy mic untested. Voice regression passed 15/15 and offline safety passed 22/22. Concern around identifying the guard as a threat has a targeted negative check.
+- Staged phone run recognized Hindi and Hinglish separately, saved a real rear JPEG and spoken landmark, rendered cloud map and offline decisions, and Messages reported sent. The first Xcode tap test did not click Send. Standalone delivery remains user-controlled. Never promise rescue.
+- Local Qwen2.5 0.5B has language-specific prompts. RecallAnswer removes command wording and only adds friendship if stated. Dashboard/CallerAudio contains synthetic WAVs only. No real photos or recipients in Git.
 
 ### Codex · iPhone regression and narrated showcase
 

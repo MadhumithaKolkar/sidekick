@@ -35,8 +35,14 @@ actor LocalModel {
     func clean(_ text: String) -> String {
       String(text.prefix(240)).replacingOccurrences(of: "<|", with: "")
     }
+    let style: String
+    switch language {
+    case "Hindi": style = "सरल हिंदी में एक छोटा जवाब दो।"
+    case "Hinglish": style = "Use conversational Roman Hindi with familiar English words. Example: Haan, main yahin hoon."
+    default: style = "Use natural spoken English."
+    }
     var prompt =
-      "<|im_start|>system\nYou are Sidekick, a friendly voice companion. Answer in \(language) in one short sentence. If unsure say you don't know. No live information or personal memory. Never claim to take actions.<|im_end|>\n"
+      "<|im_start|>system\nYou are Sidekick, a friendly voice companion. \(style) Give one direct sentence. Never repeat the question or add a greeting. If unsure say you don't know. No live information or personal memory. Never claim to take actions.<|im_end|>\n"
     for (i, text) in history.suffix(4).enumerated() {
       prompt += "<|im_start|>\(i%2==0 ? "user":"assistant")\n\(clean(text))<|im_end|>\n"
     }

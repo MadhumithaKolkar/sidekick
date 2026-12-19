@@ -129,6 +129,7 @@ struct Area: Codable, Identifiable {
     if automatic && !book.autoMaps { return }
     if let existing = areas.first(where: { $0.id == region.id }), automatic {
       areaID = existing.id
+      signalRoute("On device", "Saved map covers this area")
       mapStatus = "On device · Saved area available"
       feed.emit(
         "Route", "Map cache hit", "Existing map covers this grid · no request", online: connected)
@@ -144,6 +145,7 @@ struct Area: Codable, Identifiable {
       return
     }
     retryArea = nil
+    signalRoute("Cloud · Map", automatic ? "No saved paths here · rounded area only" : "Requested map · rounded area only")
     fetching = true
     mapStatus =
       automatic
@@ -166,6 +168,7 @@ struct Area: Codable, Identifiable {
         try Task.checkCancellation()
         try saveArea(area)
         areaID = area.id
+        signalRoute("On device", "Map saved for offline use")
         mapStatus = "Map saved · \(area.paths) roads and paths"
       } catch {
         route += " · failed"
@@ -388,7 +391,7 @@ struct TrailView: View {
             "With this enabled, starting a safety conversation requests your location and sends the rounded map area when online. Incident answers stay local."
           ).font(.caption).foregroundStyle(Color.muted)
         }.padding(20)
-      }.navigationTitle("Offline maps").navigationBarTitleDisplayMode(.inline).toolbar {
+      }.overlay(alignment: .top) { RouteBadge(a:a) }.navigationTitle("Offline maps").navigationBarTitleDisplayMode(.inline).toolbar {
         Button("Done") { dismiss() }
       }
       .alert(

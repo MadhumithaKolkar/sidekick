@@ -31,6 +31,19 @@ struct Turn: Identifiable {
   var cloud = false
 }
 @MainActor class Assistant: ObservableObject {
+  @Published var routingBadge = ""
+  @Published var routingReason = ""
+  private var routeTimer: Task<Void, Never>?
+  func signalRoute(_ title: String, _ reason: String) {
+    routeTimer?.cancel()
+    routingBadge = title
+    routingReason = reason
+    feed.emit("Route",title,reason,online:connected)
+    routeTimer = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(3)) } catch { return }
+      self?.routingBadge = ""
+    }
+  }
   @Published var plannerEnabled = false
   @Published var proposalTopic: Topic?
   @Published var charges =
@@ -42,6 +55,7 @@ struct Turn: Identifiable {
   @Published var safetyPrompt = ""
   @Published var reviewSOS = false
   var manualSpeech = false
+  var handsFreeSafety = false
   #if DEBUG
   @Published var demoCaption = ""
   @Published var demoLine = ""
@@ -142,6 +156,10 @@ struct Turn: Identifiable {
     file = URL.applicationSupportDirectory.appending(
       path: test ? "rehearsal.json" : "sidekick-v1.json")
     voice.speaker.delegate = timer
+    voice.interrupted = { [weak self] in
+      guard let self else { return }
+      self.feed.emit("Speech","User interruption","Stopped local playback on sustained audio",online:self.connected)
+    }
     voice.onRecognition = { [weak self] method, elapsed in
       guard let self else { return }
       self.feed.emit(
@@ -239,13 +257,14 @@ struct Turn: Identifiable {
   func submit(quiet: Bool = false) async {
     let s = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !s.isEmpty, !busy else { return }
-    detectedLanguage = voice.voiceDraft == s ? SpeechQuality.language(s) : nil
+    let spoken = voice.voiceDraft == s
+    detectedLanguage = spoken ? SpeechQuality.language(s) : nil
     voice.voiceDraft = nil
     if let detectedLanguage {
       feed.emit("Speech", detectedLanguage, "On-device audio detection and transcript language", online: connected)
     }
     voice.stop()
-    voice.speaker.stopSpeaking(at: .immediate)
+    voice.hush()
     draft = ""
     busy = true
     defer {
@@ -264,7 +283,7 @@ struct Turn: Identifiable {
         return
       }
       let previous = safetyActive ? book.current : nil
-      safetyTurn(s, begin: !safetyActive)
+      safetyTurn(s, begin: !safetyActive, fromSpeech: spoken)
       if cameraAllowed, book.autoPhoto == true, let item = book.current,
          item.shouldCapture(s, previous: previous) {
         feed.emit("Camera", "Safety capture", "Pursuit reported · enabled by user", online: connected)
@@ -337,6 +356,7 @@ struct Turn: Identifiable {
     let classification = Int(Date().timeIntervalSince(submitted) * 1000)
     var reason = intent.reason
     status = "Thinking locally · " + reason
+    signalRoute(connected ? "On device" : "Offline", reason)
     var cloud = false
     await Task.yield()
     switch intent {
@@ -397,6 +417,7 @@ struct Turn: Identifiable {
         status = "Calling cloud · Live weather"
         route = "Open-Meteo · \(c)"
         do {
+          signalRoute("Cloud · Weather", "Current data needed")
           let temp = try await WeatherService.temperature(c)
           guard connected else { throw URLError(.notConnectedToInternet) }
           reply = tr("It’s \(temp)°C in \(c).", "\(c) में \(temp)°C है।", "\(c) mein \(temp)°C hai.")
@@ -424,7 +445,7 @@ struct Turn: Identifiable {
       if let n = Router.resolve(s, notes: db.notes, last: lastNote) {
         lastNote = n.id
         reason = "Matched a saved note"
-        reply = n.text
+        reply = RecallAnswer.render(n.text)
         silent =
           reply.contains(where: { $0.isNumber }) || Router.intent(reply, last: city) == .block
       } else {
@@ -462,8 +483,8 @@ struct Turn: Identifiable {
       }
     case .scan: return
     }
-    if db.warm && intent == .save(s) && db.remember {
-      reply = tr("Got it. ", "ठीक है। ", "Theek hai. ") + reply
+    if db.warm && intent == .save(s) && db.remember && !s.lowercased().contains("remind") {
+      reply = Voice.phrase("saved",replyLanguage)
     }
     let log = Log(route: route, ms: Int(Date().timeIntervalSince(start) * 1000))
     db.logs.append(log)
@@ -497,7 +518,7 @@ struct Turn: Identifiable {
 
 struct Home: View {
   #if DEBUG
-  @StateObject var a = Assistant(test: ProcessInfo.processInfo.arguments.contains { ["--rear-check", "--airpods-check", "--showcase"].contains($0) })
+  @StateObject var a = Assistant(test: ProcessInfo.processInfo.arguments.contains { ["--rear-check", "--airpods-check", "--showcase", "--stage", "--alert-check"].contains($0) })
   #else
   @StateObject var a = Assistant()
   #endif
@@ -552,7 +573,7 @@ struct Home: View {
         else {
           return
         }
-        do { try await Task.sleep(for: .milliseconds(a.voice.listening ? 1250 : 150)) } catch {
+        do { try await Task.sleep(for: .milliseconds(a.voice.listening ? 900 : 45)) } catch {
           return
         }
         guard a.draft == value, !a.busy, phase == .active else { return }
@@ -560,6 +581,14 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--alert-check") {
+            await a.alertRehearsal()
+            return
+          }
+          if ProcessInfo.processInfo.arguments.contains("--stage") {
+            await a.stage()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--showcase") {
             await a.conversationDemo(showcase: true)
             return
@@ -576,6 +605,13 @@ struct Home: View {
           }
           if ProcessInfo.processInfo.arguments.contains("--rear-check") {
             await a.rearCheck()
+            return
+          }
+          if ProcessInfo.processInfo.arguments.contains("--voice-check") {
+            await Assistant(test:true).interruptionTests()
+            await Assistant(test:true).newVoicesCheck()
+            await Assistant(test:true).runSuite(liveMap:false)
+            await Assistant(test:true).stressTests()
             return
           }
           if ProcessInfo.processInfo.arguments.contains("--silent-checks") {
@@ -674,12 +710,12 @@ struct Home: View {
           a.approvePlan(false)
           a.showPin = false
           a.voice.stop()
-          a.voice.speaker.stopSpeaking(at: .immediate)
+          a.voice.hush()
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
         if a.safetySpeech && !a.book.speak && !a.manualSpeech && !Voice.privateOutput {
-          a.voice.speaker.stopSpeaking(at: .immediate)
+          a.voice.hush()
           a.safetySpeech = false
         }
       }
@@ -705,13 +741,30 @@ struct Home: View {
               a.demoLine = result == .sent ? "Messages accepted the test. Delivery is unverified." : result == .cancelled ? "Test cancelled." : "Messages reported an error."
               a.demoFootnote = "Synthetic rehearsal · No emergency service involved"
               a.feed.emit("Safety", "Messages result", a.demoLine, online: false)
+              a.feed.emit("Run","Complete","Messages composer closed",online:false)
+              if result == .sent || result == .failed {
+                let words = Voice.phrase(result == .sent ? "sent":"failed","English")
+                a.demoLine = words
+                if Voice.privateOutput { a.voice.say(words,"en-IN") }
+              }
+              if a.hardwareCheck {
+                for rec in a.album.records { a.album.remove(rec) }
+                a.hardwareCheck = false
+                a.demoMap = nil
+              }
             }, attached: {
-              a.feed.emit("Guard","Messages accepted JPEG","Test map attached · waiting for user",online:false)
+              a.feed.emit("Guard","Messages accepted JPEG", a.hardwareCheck ? "Staged camera attachment" : "Test map attached · waiting for user",online:false)
             }).interactiveDismissDisabled()
           }
         }
       }
       #endif
+      .overlay(alignment:.top) { RouteBadge(a:a) }
+      .onChange(of: a.connected) {
+        if a.connected && a.fetching { return }
+        a.signalRoute(a.connected ? "Back online" : "Offline",
+          a.connected ? "Local first · services available" : "Local voice and memory active")
+      }
       .modifier(PhotoPresenter(a: a, album: a.album))
       .alert("On this phone", isPresented: $a.showPin) {
         Button("Hide") {}
@@ -935,6 +988,29 @@ private struct TraceSheet: View {
       }.navigationTitle("Turn traces").navigationBarTitleDisplayMode(.inline).toolbar {
         Button("Done") { dismiss() }
       }
+    }
+  }
+}
+
+struct RouteBadge: View {
+  @ObservedObject var a: Assistant
+  var body: some View {
+    let cloud = a.routingBadge.hasPrefix("Cloud")
+    let offline = a.routingBadge == "Offline"
+    if !a.routingBadge.isEmpty {
+      HStack(spacing:10) {
+        Image(systemName: cloud ? "icloud.and.arrow.down" : offline ? "wifi.slash" :
+          a.routingBadge.contains("Messages") ? "message.fill" : "iphone")
+          .foregroundStyle(cloud ? Color.gold : Color.lime)
+        VStack(alignment:.leading,spacing:2) {
+          Text(a.routingBadge).font(.caption.bold()).foregroundStyle(Color.white)
+          Text(a.routingReason).font(.caption2).lineLimit(2).foregroundStyle(Color.white.opacity(0.83))
+        }
+      }.padding(.horizontal,16).padding(.vertical,9)
+        .background(Color.graphite.opacity(0.97),in:RoundedRectangle(cornerRadius:18))
+        .overlay(RoundedRectangle(cornerRadius:18).stroke(cloud ? Color.gold : Color.lime.opacity(0.5)))
+        .shadow(radius:8).padding(.horizontal,16).allowsHitTesting(false)
+        .accessibilityElement(children:.combine)
     }
   }
 }

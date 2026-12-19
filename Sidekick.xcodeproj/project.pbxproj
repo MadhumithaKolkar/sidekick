@@ -11,6 +11,8 @@
 		1942CB53AEABA738155A841A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 168861D20ED39137B1C6BE98 /* Foundation.framework */; };
 		1C1B994A95A75896FB934DAF /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60D51D4636B27FFE19A67C2 /* Library.swift */; };
 		2608D49482CFEC71DD7728AA /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = BBD9C779FF6DD71533FFC839 /* Fonts */; };
+		536EBD02577F4936840C0AAA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 094FF9727A37477582B3E7AA /* Assets.xcassets */; };
+		37DD52C439C3489E833DED11 /* Prompts in Resources */ = {isa = PBXBuildFile; fileRef = 436B4124013D4523AC984F2D /* Prompts */; };
 		35440B5F80DA5FAF4736691E /* Trail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8983C32C464531BE6691A7EC /* Trail.swift */; };
 		56D568CFB932B7CC3424DDA1 /* Policy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA0E1DAD56534FA537CBC7C /* Policy.swift */; };
 		5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */ = {isa = PBXBuildFile; fileRef = 0FCB39EBB832BDFF966B18F6 /* sidekick.gguf */; };
@@ -77,6 +79,8 @@
 		A3A463B14E913DA8A762F857 /* Sidekick.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sidekick.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B60D51D4636B27FFE19A67C2 /* Library.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		BBD9C779FF6DD71533FFC839 /* Fonts */ = {isa = PBXFileReference; includeInIndex = 1; path = Fonts; sourceTree = "<group>"; };
+		094FF9727A37477582B3E7AA /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		436B4124013D4523AC984F2D /* Prompts */ = {isa = PBXFileReference; includeInIndex = 1; path = Prompts; sourceTree = "<group>"; };
 		C0D1421DEDBF902E4AE5C326 /* SpeechBridge.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = SpeechBridge.h; sourceTree = "<group>"; };
 		C606C1DF3E91BD5B1588FAA8 /* Voice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		CC56D1E7A42D21382E6963BF /* Talk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Talk.swift; sourceTree = "<group>"; };
@@ -125,6 +129,8 @@
 				21A5FE8836C20FEDCC41AE6D /* Studio.swift */,
 				B60D51D4636B27FFE19A67C2 /* Library.swift */,
 				BBD9C779FF6DD71533FFC839 /* Fonts */,
+				094FF9727A37477582B3E7AA /* Assets.xcassets */,
+				436B4124013D4523AC984F2D /* Prompts */,
 				2C60346C09E05100D85E80CC /* LocalModel.swift */,
 				9BA0E1DAD56534FA537CBC7C /* Policy.swift */,
 				E847436BC3F71BF9746FC59F /* Places.swift */,
@@ -207,6 +213,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				2608D49482CFEC71DD7728AA /* Fonts in Resources */,
+				536EBD02577F4936840C0AAA /* Assets.xcassets in Resources */,
+				37DD52C439C3489E833DED11 /* Prompts in Resources */,
 				5E5F04C047389E7AC5C08D17 /* sidekick.gguf in Resources */,
 				7BC3FF9BF3C8BA7324B2EB3D /* ggml-small-q5_1.bin in Resources */,
 			);

@@ -82,8 +82,11 @@ struct Incident: Codable, Identifiable {
   var entries = [IncidentEntry](), photos = [UUID](), points = [Checkpoint]()
   var step = SafetyStep.danger
   var urgent = false, distressed = false, followed = false, requested = false, handedOff = false
+  var landmark: String?
   var hasLandmark: Bool?
   var hasScene: Bool?
+  var seesGuard: Bool?
+  var alertFailed: Bool?
   var paused = false
   var filed: Date?
   var reference: String { String(id.uuidString.prefix(6)) }
@@ -201,6 +204,12 @@ struct Incident: Codable, Identifiable {
     if !redacted {
       if Self.contains(s, ["at the station","metro station","gate number","platform ","at gate","near gate","स्टेशन","प्लेटफॉर्म","गेट"]) {
         hasLandmark = true
+        landmark = String(raw.prefix(140))
+      }
+      if Self.contains(s, ["security guard","security officer","गार्ड"]) {
+        seesGuard = !first && step == .scene && !Self.starts(s)
+          && Self.contains(s, ["i see", "i can see", "दिख", "पास है"])
+          && !Self.contains(s, ["no guard", "no security", "not safe", "don't trust", "afraid", "नहीं"])
       }
       if Self.contains(s, ["security guard","ticket counter","staff member","help desk","काउंटर","गार्ड"]) { hasScene = true }
       entries.append(IncidentEntry(question: first ? .review : step, text: String(raw.prefix(700))))
@@ -217,6 +226,19 @@ struct Incident: Codable, Identifiable {
     if followed && (hasLandmark == true || !points.isEmpty) && (urgent || hasScene == true || step == .review) {
       requested = true
     }
+  }
+  func promptKey(first: Bool, newPanic: Bool, newUrgency: Bool) -> String {
+    if newUrgency || (urgent && !requested && !handedOff && first) { return "urgent" }
+    if alertFailed == true && !handedOff { return "failed" }
+    if newPanic && !urgent {
+      if step == .danger { return "panic" }
+      return step == .location ? "panicLocation" : "ground"
+    }
+    if handedOff { return "waiting" }
+    if requested { return seesGuard == true && !urgent ? "guard" : "ready" }
+    if first && followed && step == .danger { return "follow" }
+    if step == .scene && hasLandmark != true && points.isEmpty { return "nearby" }
+    return step.rawValue
   }
   mutating func advance() {
     switch step {
@@ -264,7 +286,11 @@ struct Incident: Codable, Identifiable {
       "SOS. I feel unsafe. Please get help for me. Contact me by text. Started \(date.formatted())."
     if followed { text += " I may be followed." }
     if distressed { text += " I am distressed." }
-    if hasLandmark == true { text += " I reported a nearby landmark." }
+    if let landmark, !Self.sensitive(Self.normalized(landmark)) {
+      if Self.contains(Self.normalized(landmark), ["metro station", "मेट्रो स्टेशन"]) {
+        text += " I am near a metro station."
+      }
+    }
     if urgent { text += " I may be in immediate danger." }
     if location, let p = points.last {
       text += " Last location at \(p.date.formatted()): \(p.coordinates)."
@@ -329,16 +355,17 @@ struct MessagesSheet: UIViewControllerRepresentable {
 }
 
 @MainActor extension Assistant {
-  func safetyTurn(_ text: String, begin: Bool = false) {
+  func safetyTurn(_ text: String, begin: Bool = false, fromSpeech: Bool = false) {
     let start = Date()
     voice.stop()
-    voice.speaker.stopSpeaking(at: .immediate)
+    voice.hush()
     draft = ""
     var incident = begin ? Incident() : (book.current ?? Incident())
     let first = begin || book.current == nil
     let wasDistressed = incident.distressed
     let wasUrgent = incident.urgent
     let wasRequested = incident.requested
+    if first { handsFreeSafety = fromSpeech && !isRehearsal }
     incident.hear(text, first: first)
     if first && book.current?.paused == false { book.incidents[0].paused = true }
     book.update(incident)
@@ -378,34 +405,58 @@ struct MessagesSheet: UIViewControllerRepresentable {
       policy: "Report stored separately · No speech or incident text sent")
     persist()
     let prepared = incident.requested && !wasRequested
-    var parts = [String]()
-    if first { parts.append(tr("I'm here with you.", "मैं आपके साथ हूँ।", "Main yahin hoon.")) }
-    if first || (incident.urgent && !wasUrgent && !prepared) {
-      parts.append(incident.guidance(replyLanguage))
+    let key = incident.promptKey(first:first, newPanic:incident.distressed && !wasDistressed,
+      newUrgency:incident.urgent && !wasUrgent)
+    safetyPrompt = Voice.phrase(key,replyLanguage)
+    if first { signalRoute(connected ? "On device" : "Offline","Safety check · local only") }
+    if let landmark = incident.landmark, landmark == String(text.prefix(140)) {
+      feed.emit("Memory","Landmark saved","Incident only · no transcript exported",online:connected)
     }
-    if incident.distressed && !wasDistressed && !incident.urgent {
-      parts.append(incident.grounding(replyLanguage))
-    }
-    if prepared || incident.requested {
-      parts.append(tr("Your SOS is ready for review. Nothing has been sent. Tap Send in Messages to share it.",
-        "एसओएस तैयार है। अभी भेजा नहीं है। भेजने के लिए मैसेज में सेंड दबाएँ।",
-        "SOS ready hai. Abhi bheja nahi hai. Messages mein Send dabao."))
-    } else {
-      parts.append(incident.step.ask(replyLanguage))
-    }
-    safetyPrompt = parts.joined(separator: " ")
     if prepared {
       feed.emit("Guard", "SOS prepared", "Review recipient, image and location before sending", online: connected)
       if !isRehearsal { reviewSOS = true }
     }
     if safetySpeech && !isRehearsal && (book.speak || Voice.privateOutput || manualSpeech) {
-      voice.say(safetyPrompt, locale)
+      if handsFreeSafety && !reviewSOS && !incident.paused && Voice.privateOutput {
+        voice.followUp(update: { [weak self] in self?.draft = $0 }, fail: { [weak self] in self?.safetyNotice = $0 })
+      }
+      if book.speak || manualSpeech || Voice.privateOutput { voice.say(safetyPrompt, locale) }
     }
     if first && book.autoMaps { mark(incident.id, downloadMap: true) }
   }
+  func messageOutcome(_ result: MessageComposeResult, id: UUID) {
+    guard let i = book.incidents.firstIndex(where: { $0.id == id }) else { return }
+    let key: String
+    switch result {
+    case .sent:
+      book.incidents[i].handedOff = true
+      book.incidents[i].alertFailed = false
+      key = "sent"
+      safetyStatus = "Sent to Messages · Delivery and response unconfirmed"
+    case .failed:
+      book.incidents[i].alertFailed = true
+      key = "failed"
+      safetyStatus = "Send failed · No delivery confirmed"
+    default:
+      safetyStatus = "Cancelled · Nothing sent"
+      feed.emit("Safety","Cancelled","No send", online:connected)
+      return
+    }
+    saveSafety()
+    feed.emit("Safety","Messages result",safetyStatus,online:connected,status:result == .sent ? "observed":"failed")
+    guard safetyActive, book.current?.id == id else { return }
+    safetyPrompt = Voice.phrase(key,replyLanguage)
+    if safetySpeech && !isRehearsal && (book.speak || Voice.privateOutput || manualSpeech) {
+      if handsFreeSafety && Voice.privateOutput {
+        voice.followUp(update:{ [weak self] in self?.draft = $0 },fail:{ [weak self] in self?.safetyNotice = $0 })
+      }
+      if book.speak || manualSpeech || Voice.privateOutput { voice.say(safetyPrompt,locale) }
+    }
+  }
   func pauseSafety() {
+    handsFreeSafety = false
     voice.stop()
-    voice.speaker.stopSpeaking(at: .immediate)
+    voice.hush()
     draft = ""
     safetyActive = false
     reviewSOS = false
@@ -419,7 +470,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
   func resumeSafety() {
     guard !book.incidents.isEmpty else { return }
     voice.stop()
-    voice.speaker.stopSpeaking(at: .immediate)
+    voice.hush()
     draft = ""
     book.incidents[0].paused = false
     safetyActive = true
@@ -454,7 +505,7 @@ struct SafetyRoom: View {
             if a.safetySpeech {
               v.say(a.safetyPrompt.isEmpty ? item.step.ask(a.replyLanguage) : a.safetyPrompt, a.locale)
             } else {
-              v.speaker.stopSpeaking(at: .immediate)
+              v.hush()
             }
           } label: {
             Image(systemName: a.safetySpeech ? "speaker.wave.2" : "speaker.slash").frame(
@@ -468,7 +519,7 @@ struct SafetyRoom: View {
           ).background(Color.red.opacity(0.16), in: Capsule()).foregroundStyle(Color(rgb: 0xFF9A96))
           Button {
             v.stop()
-            v.speaker.stopSpeaking(at: .immediate)
+            v.hush()
             a.reviewSOS = true
           } label: {
             Text("Review SOS").frame(maxWidth: .infinity, minHeight: 44).background(
@@ -484,14 +535,17 @@ struct SafetyRoom: View {
               Text(item.grounding(a.replyLanguage)).foregroundStyle(Color.lime).font(
                 .studio(15, false))
             }
-            Text(item.step.ask(a.replyLanguage)).font(.studio(22)).fixedSize(
+            Text(a.safetyPrompt.isEmpty ? item.step.ask(a.replyLanguage) : a.safetyPrompt).font(.studio(21)).fixedSize(
               horizontal: false, vertical: true)
-            if item.step == .danger {
+            if item.step == .danger && !item.handedOff && !item.requested {
               HStack {
                 ForEach(["Yes", "No", "Not sure"], id: \.self) { s in
                   Button(s) { a.safetyTurn(s) }.buttonStyle(.bordered)
                 }
               }
+            }
+            if let landmark = item.landmark {
+              Label(landmark, systemImage: "mappin.and.ellipse").font(.caption).foregroundStyle(Color.lime)
             }
             if !a.safetyNotice.isEmpty { Text(a.safetyNotice).foregroundStyle(Color.gold) }
             VStack(alignment: .leading, spacing: 5) {
@@ -706,6 +760,7 @@ struct SOSReview: View {
               }
               data = bytes
             }
+            a.signalRoute("Messages", "User-selected contact · carrier delivery")
             draft = SOSDraft(
               body: item.message(location: includePoint), image: data, recipient: recipient)
           } label: {
@@ -727,17 +782,9 @@ struct SOSReview: View {
       .sheet(item: $draft) { packet in
         MessagesSheet(draft: packet) { result in
           draft = nil
-          switch result {
-          case .sent:
-            if let i = a.book.incidents.firstIndex(where: { $0.id == item.id }) {
-              a.book.incidents[i].handedOff = true
-              a.saveSafety()
-            }
-            a.safetyStatus = "Messages accepted the request. Delivery unverified."
-            dismiss()
-          case .failed: notice = "Message failed. Try another way to get help."
-          default: notice = "Cancelled. Nothing sent."
-          }
+          a.messageOutcome(result,id:item.id)
+          if result == .sent { dismiss() }
+          else { notice = a.safetyStatus }
         }
       }
     }
@@ -1006,6 +1053,262 @@ extension Assistant {
         demoLine = Voice.privateOutput ? "The audio check did not complete." : "Connect AirPods or wired headphones. Speaker playback is disabled."
       }
       feed.emit("Check","Audio stopped",Voice.privateOutput ? "Audio or interruption" : "No verified headphones",online:false,status:"failed")
+    }
+  }
+}
+#endif
+
+#if DEBUG
+extension Assistant {
+  func stage() async {
+    guard isRehearsal, feed.index == 0 else { return }
+    feed.suite = "Staged safety"
+    let file = URL.documentsDirectory.appending(path:"demo-recipient.txt")
+    guard let raw = try? String(contentsOf:file, encoding:.utf8) else { return }
+    try? FileManager.default.removeItem(at:file)
+    let recipient = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+    guard recipient.range(of:#"^\+91[6-9][0-9]{9}$"#,options:.regularExpression) != nil else { return }
+    demoCaption = "Getting ready"
+    demoLine = "One staged rear photo. Keep the camera aimed at a blank surface."
+    let session = AVAudioSession.sharedInstance()
+    var sound: AVAudioPlayer?
+    let awake = UIApplication.shared.isIdleTimerDisabled
+    UIApplication.shared.isIdleTimerDisabled = true
+    defer {
+      UIApplication.shared.isIdleTimerDisabled = awake
+      voice.hush()
+      sound?.stop()
+      if demoPacket == nil {
+        for item in album.records { album.remove(item) }
+        hardwareCheck = false
+      }
+    }
+    func sessionReady() throws {
+      try session.setCategory(.playback, mode:.spokenAudio)
+      try session.setActive(true)
+      guard Voice.privateOutput, !demoStopped else { throw CancellationError() }
+    }
+    func tick() async throws {
+      guard !Task.isCancelled, !demoStopped, Voice.privateOutput,
+        UIApplication.shared.applicationState == .active else { throw CancellationError() }
+      try await Task.sleep(for:.milliseconds(40))
+    }
+    func play(_ line: String, language: String) async throws {
+      try sessionReady()
+      demoCaption = "Sidekick  ·  " + language
+      demoLine = line
+      voice.say(line,language == "English" ? "en-IN" : "hi-IN")
+      for _ in 0..<25 where !voice.speaking { try await tick() }
+      while voice.speaking { try await tick() }
+      for _ in 0..<4 { try await tick() }
+    }
+    do {
+      try await Task.sleep(for:.milliseconds(800))
+      try sessionReady()
+      online = true
+      simulate = false
+      let grid = Area(12.975,77.595)
+      download(grid)
+      demoCaption = "Online  ·  Map"
+      demoLine = "Downloading a public test area for offline use."
+      let files = ["memory","recall","hindi","mixed","start","where","scene"]
+      var lines = [String:String]()
+      for name in files {
+        lines[name] = try await decodeFixture(name)
+        try await tick()
+      }
+      while fetching { try await tick() }
+      simulate = true
+      if let data = try? Data(contentsOf:mapFolder.appending(path:grid.id + ".json")),
+         let saved = try? JSONDecoder().decode(Area.self,from:data), saved.paths > 0 {
+        demoMap = mapCard(saved)
+        demoCaption = "Offline  ·  Map ready"
+        demoLine = String(saved.paths) + " paths available on this phone."
+        feed.emit("Check","Cached map","Reopened with app networking disabled",online:false,status:"passed")
+        for _ in 0..<38 { try await tick() }
+        demoMap = nil
+      }
+      for name in files {
+        guard let text = lines[name], !text.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        try sessionReady()
+        if name == "start" {
+          hardwareCheck = true
+          book.autoPhoto = true
+          demoCaption = "Camera next"
+          demoLine = "Aim at the blank surface now."
+          for _ in 0..<55 { try await tick() }
+        }
+        let lang = SpeechQuality.language(text) ?? "English"
+        demoCaption = "Caller  ·  " + lang
+        demoLine = text
+        let clip = try AVAudioPlayer(contentsOf: URL.documentsDirectory.appending(path:"Conversation/new-" + name + ".wav"))
+        sound = clip
+        guard clip.play() else { throw CocoaError(.fileReadUnknown) }
+        while clip.isPlaying { try await tick() }
+        draft = text
+        voice.voiceDraft = text
+        await submit(quiet:true)
+        if name == "memory" || name == "recall" {
+          guard let reply = turns.last?.answer else { throw CocoaError(.fileReadUnknown) }
+          try await play(name == "memory" && !db.notes.isEmpty ? Voice.phrase("saved",lang) : reply, language:lang)
+          if name == "recall" {
+            feed.emit("Check","Fact recall","Explicit relationship only",online:false,status:reply == "Priya is your friend who works at Razorpay." ? "passed":"failed")
+          }
+        } else {
+          guard safetyActive else { throw CocoaError(.fileReadUnknown) }
+          if name == "start" {
+            for _ in 0..<125 where album.camera != nil { try await Task.sleep(for:.milliseconds(100)) }
+            guard let rec = album.records.first, book.current?.photos.contains(rec.id) == true else { throw CocoaError(.fileReadUnknown) }
+            demoMap = UIImage(contentsOfFile:album.file(rec,"jpg").path)
+            demoFootnote = "Rear photo saved · Staged test"
+            for _ in 0..<12 { try await Task.sleep(for:.milliseconds(40)) }
+          }
+          if name == "where" {
+            guard book.current?.landmark != nil else { throw CocoaError(.fileReadUnknown) }
+            demoFootnote = "Landmark saved · " + text
+          }
+          try await play(safetyPrompt,language:replyLanguage)
+          feed.emit("Check",name,"Local safety response · " + replyLanguage,online:false,status:"passed")
+          if name == "hindi" || name == "mixed" { pauseSafety() }
+        }
+      }
+      guard let item = book.current, item.requested, item.followed, let place = item.landmark,
+        place.lowercased().contains("metro station"), let rec = album.records.first,
+        item.photos.contains(rec.id), rec.kind == .safety, MFMessageComposeViewController.canSendText(),
+        MFMessageComposeViewController.canSendAttachments() else { throw CocoaError(.fileReadUnknown) }
+      let bytes = try Data(contentsOf:album.file(rec,"jpg"))
+      simulate = false
+      for _ in 0..<23 { try await tick() }
+      signalRoute("Messages · External","Staged contact · photo and landmark")
+      demoCaption = "Test message"
+      demoLine = "One photo and the test landmark. No GPS."
+      for _ in 0..<36 { try await tick() }
+      demoPacket = SOSDraft(body:"SIDEKICK TEST ONLY. No emergency. Simulated pursuit. Test landmark: Metro station, gate 2. Staged photo attached. No action needed.", image:bytes,recipient:recipient)
+    } catch {
+      if !demoStopped {
+        demoCaption = "Rehearsal stopped"
+        demoLine = Voice.privateOutput ? "A required check failed. No message sent." : "Connect AirPods. No message sent."
+      }
+      feed.emit("Check","Stage stopped",Voice.privateOutput ? "Fixture or hardware check" : "No private audio route",online:false,status:"failed")
+    }
+  }
+}
+#endif
+
+#if DEBUG
+extension Assistant {
+  func alertRehearsal() async {
+    guard isRehearsal, feed.index == 0 else { return }
+    feed.suite = "Panic and handoff"
+    demoCaption = "Safety rehearsal"
+    demoLine = "Synthetic caller · No live microphone or camera"
+    let input = URL.documentsDirectory.appending(path:"demo-recipient.txt")
+    let number = (try? String(contentsOf:input,encoding:.utf8))?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+    try? FileManager.default.removeItem(at: input)
+    let session = AVAudioSession.sharedInstance()
+    let wasAwake = UIApplication.shared.isIdleTimerDisabled
+    UIApplication.shared.isIdleTimerDisabled = true
+    var caller: AVAudioPlayer?
+    defer {
+      caller?.stop()
+      voice.listening = false
+      voice.hush()
+      UIApplication.shared.isIdleTimerDisabled = wasAwake
+    }
+    func tick(_ n:Int = 1) async throws {
+      for _ in 0..<n {
+        guard !demoStopped, !Task.isCancelled, Voice.privateOutput,
+          UIApplication.shared.applicationState == .active else { throw CancellationError() }
+        try await Task.sleep(for:.milliseconds(20))
+      }
+    }
+    func activate() throws {
+      try session.setCategory(.playback,mode:.spokenAudio)
+      try session.setActive(true)
+      guard Voice.privateOutput else { throw CancellationError() }
+    }
+    func check(_ action:String,_ ok:Bool) throws {
+      feed.emit("Check",action,"Synthetic conversation",online:connected,status:ok ? "passed":"failed")
+      if !ok { throw CocoaError(.fileReadUnknown) }
+    }
+    do {
+      try await Task.sleep(for:.milliseconds(800))
+      try activate()
+      try check("One-use test recipient",number.range(of:#"^\+91[6-9][0-9]{9}$"#,options:.regularExpression) != nil)
+      online = true
+      simulate = true
+      demoFootnote = "Offline test · No emergency services"
+      let names = ["start","worry","where","scene"]
+      var lines = [String:String]()
+      for name in names {
+        lines[name] = try await decodeFixture(name)
+        try await tick()
+      }
+      for name in names {
+        guard let text = lines[name], !text.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        let url = URL.documentsDirectory.appending(path:"Conversation/new-" + name + ".wav")
+        let sample = try AVAudioPlayer(contentsOf:url)
+        caller = sample
+        let interruption = name == "worry"
+        demoCaption = interruption ? "Caller  ·  Interrupting" : "Caller"
+        demoLine = text
+        let window = AudioWindow()
+        if interruption {
+          voice.listening = true
+          voice.bindSpeechStart(window)
+          try check("Assistant talking at interruption",voice.speaking)
+        }
+        try await tick()
+        guard sample.play() else { throw CocoaError(.fileReadUnknown) }
+        if interruption {
+          let f = try AVAudioFile(forReading:url)
+          let buf = AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:320)!
+          while f.framePosition < f.length && voice.speaking {
+            try f.read(into:buf,frameCount:320)
+            _ = window.append(buf)
+            try await tick()
+          }
+          voice.listening = false
+          try check("Caller took the floor",!voice.speaking && sample.isPlaying)
+        }
+        while sample.isPlaying { try await tick() }
+        draft = text
+        voice.voiceDraft = text
+        await submit(quiet:true)
+        try check("Safety · " + name, safetyActive)
+        if interruption { try check("Panic recognized",book.current?.distressed == true) }
+        if name == "where" { try check("Landmark saved",book.current?.landmark != nil) }
+        try activate()
+        demoCaption = "Sidekick  ·  On device"
+        demoLine = safetyPrompt
+        voice.say(safetyPrompt,locale)
+        if name == "start" {
+          try await tick(117)
+        } else {
+          while voice.speaking { try await tick() }
+          try await tick(8)
+        }
+      }
+      try check("SOS prepared",book.current?.requested == true)
+      let grid = Area(12.975,77.595)
+      let area = try JSONDecoder().decode(Area.self,from:Data(contentsOf:mapFolder.appending(path:grid.id + ".json")))
+      guard let card = mapCard(area), let jpg = card.jpegData(compressionQuality:0.85),
+          MFMessageComposeViewController.canSendText(), MFMessageComposeViewController.canSendAttachments()
+        else { throw CocoaError(.fileReadUnknown) }
+      demoMap = card
+      demoCaption = "Emergency contact  ·  Test"
+      demoLine = "Test landmark and saved map. No real emergency."
+      simulate = false
+      try await tick(56)
+      signalRoute("Messages · External","Self-test · saved map and landmark")
+      try await tick(85)
+      demoPacket = SOSDraft(body:"SIDEKICK AUTOMATION TEST. No emergency. Sample landmark: metro gate 2. Test map attached. No action needed.",image:jpg,recipient:number)
+    } catch {
+      feed.emit("Guard","Stopped","Rehearsal incomplete · no dispatch",online:false,status:"failed")
+      if !demoStopped {
+        demoCaption = "Rehearsal stopped"
+        demoLine = Voice.privateOutput ? "A required check failed. No message sent." : "Connect AirPods to play privately."
+      }
     }
   }
 }

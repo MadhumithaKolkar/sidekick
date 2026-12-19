@@ -65,6 +65,9 @@ final class AudioWindow: @unchecked Sendable {
   private var samples = [Float]()
   private var lastSound = 0
   private var didEnd = false
+  private var speechFrames = 0
+  private var detected = false
+  var speechBegan: (@Sendable () -> Void)?
   func append(_ buffer: AVAudioPCMBuffer) -> Bool {
     guard let raw = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return false }
     lock.lock()
@@ -79,8 +82,11 @@ final class AudioWindow: @unchecked Sendable {
       power += Double(v * v)
       x += step
     }
-    if power / max(1, x / step) > 0.0001 { lastSound = samples.count }
-    didEnd = samples.count >= 25 * 16000 || (lastSound > 4800 && samples.count - lastSound > 19200)
+    let level = power / max(1, x / step)
+    if level > 0.0001 { lastSound = samples.count }
+    speechFrames = level > 0.00018 ? speechFrames + Int(x / step) : 0
+    if !detected && speechFrames > 1600 { detected = true; speechBegan?() }
+    didEnd = samples.count >= 25 * 16000 || (lastSound > 4800 && samples.count - lastSound > 10560)
     return didEnd
   }
   func finish() -> [Float] {
@@ -186,7 +192,7 @@ enum SpeechQuality {
     guard !words.isEmpty else { return nil }
     if text.range(of: "[ऀ-ॿ]", options: .regularExpression) != nil {
       return text.range(of: "[a-zA-Z]{2,}", options: .regularExpression) != nil ||
-        !words.isDisjoint(with: ["फॉलो","अनसेफ","सेफ","हेल्प","पार्किंग","फ्वालो"]) ? "Hinglish" : "Hindi"
+        !words.isDisjoint(with: ["फॉलो","अनसेफ","अनसेप","सेफ","हेल्प","पार्किंग","फ्वालो"]) ? "Hinglish" : "Hindi"
     }
     if !words.isDisjoint(with: ["mujhe","mera","raha","rahi","hai","haan","kahan","nahi","madad","karo","bachao"]) {
       return "Hinglish"
@@ -235,6 +241,8 @@ enum SpeechQuality {
     }
     for (i, word) in w.enumerated() {
       let rest = w.dropFirst(i + 1).prefix(3)
+      if !negative && similar(word,"अनसेफ") && rest.first == "लग" &&
+          (rest.contains("रहा") || rest.contains("रही")) && w.contains("मुझे") { return true }
       if !negative && near(word, "पीछा") && rest.contains("कर") && (w.contains("कोई") || w.contains("मेरा")) { return true }
       if !negative && rest.contains("हो") && (rest.contains("रही") || rest.contains("रहा")) {
         let folded = word.replacingOccurrences(of: "घ", with: "ग")
@@ -337,6 +345,105 @@ extension Assistant {
       } catch { feed.emit("Check", name, "Fixture error", online: false, status: "failed") }
     }
     feed.emit("Run","Complete","Synthetic audio · no playback",online:false)
+  }
+}
+#endif
+
+#if DEBUG
+extension Assistant {
+  func decodeFixture(_ name: String) async throws -> String {
+    let url = URL.documentsDirectory.appending(path:"Conversation/new-" + name + ".wav")
+    let f = try AVAudioFile(forReading:url)
+    guard let buf = AVAudioPCMBuffer(pcmFormat:f.processingFormat, frameCapacity:AVAudioFrameCount(f.length)) else { throw CocoaError(.fileReadUnknown) }
+    try f.read(into:buf)
+    let audio = AudioWindow()
+    _ = audio.append(buf)
+    return await OfflineSpeech.shared.decode(audio.finish(), locale:"auto") ?? ""
+  }
+  func newVoicesCheck() async {
+    guard isRehearsal else { return }
+    feed.suite = "Neural voices"
+    simulate = true
+    func check(_ label: String, _ value: Bool) {
+      feed.emit("Check",label,"Synthetic speech · local only", online:false,status:value ? "passed":"failed")
+    }
+    check("Rendered prompts", Voice.phrases.count >= 17 && Voice.phrases.values.allSatisfy { $0.count == 3 && $0.allSatisfy { Voice.audioURL($0) != nil } })
+    check("No inferred friendship", RecallAnswer.render("Remember that Priya works at Razor Pay.") == "Priya works at Razorpay.")
+    check("Explicit friendship", RecallAnswer.render("Remember that my friend Priya works at Razorpay.") == "Priya is your friend who works at Razorpay.")
+    var attack = Incident()
+    attack.hear("The security guard is following me",first:true)
+    check("Avoid unsafe referral",attack.seesGuard != true)
+    var panic = Incident()
+    panic.hear("I am panicking",first:true)
+    check("Reassure before asking",panic.promptKey(first:true,newPanic:true,newUrgency:false) == "panic")
+    panic.hear("I am in immediate danger")
+    check("Urgency first",panic.promptKey(first:false,newPanic:false,newUrgency:true) == "urgent")
+    panic.alertFailed = true
+    check("Failure is explicit",panic.promptKey(first:false,newPanic:false,newUrgency:false) == "failed")
+    panic.handedOff = true
+    check("No promise of help",panic.promptKey(first:false,newPanic:false,newUrgency:false) == "waiting")
+    for name in ["memory","recall","hindi","mixed","start","where","scene"] {
+      let ms = Date()
+      guard let text = try? await decodeFixture(name) else { check(name,false); continue }
+      try? text.write(to:URL.documentsDirectory.appending(path:"Conversation/" + name + ".result"),atomically:true,encoding:.utf8)
+      feed.emit("Speech",name,SpeechQuality.language(text) ?? "Unknown",online:false,ms:Int(Date().timeIntervalSince(ms)*1000))
+      if name == "hindi" || name == "mixed" {
+        check(name,Incident.starts(text))
+        continue
+      }
+      draft = text
+      voice.voiceDraft = text
+      await submit(quiet:true)
+      switch name {
+      case "memory": check(name,!db.notes.isEmpty)
+      case "recall": check(name,turns.last?.answer == "Priya is your friend who works at Razorpay.")
+      case "start": check(name,book.current?.shouldCapture(text, previous:nil) == true)
+      case "where": check(name,book.current?.landmark != nil)
+      default: check(name,book.current?.requested == true)
+      }
+    }
+    feed.emit("Run","Complete","No dispatch",online:false)
+  }
+}
+#endif
+
+#if DEBUG
+extension Assistant {
+  func interruptionTests() async {
+    guard isRehearsal else { return }
+    feed.suite = "Interruption"
+    let window = AudioWindow()
+    var events = 0
+    voice.interrupted = { events += 1 }
+    defer {
+      voice.listening = false
+      voice.hush()
+      voice.interrupted = nil
+    }
+    func check(_ name:String, _ pass:Bool) {
+      feed.emit("Check",name,"Muted clip · synthetic input",online:false,status:pass ? "passed":"failed")
+    }
+    do {
+      let file = try AVAudioFile(forReading:URL.documentsDirectory.appending(path:"Conversation/new-start.wav"))
+      let buffer = AVAudioPCMBuffer(pcmFormat:file.processingFormat, frameCapacity:320)!
+      guard voice.silentClip(window) else { check("Muted player",false); return }
+      buffer.frameLength = 320
+      buffer.floatChannelData![0].update(repeating:0,count:320)
+      for _ in 0..<10 { _ = window.append(buffer) }
+      try await Task.sleep(for:.milliseconds(40))
+      check("Silence keeps speech playing",voice.speaking && events == 0)
+      var frames = 0
+      while frames < 16000 && events == 0 {
+        try file.read(into:buffer,frameCount:320)
+        guard buffer.frameLength > 0 else { break }
+        frames += Int(buffer.frameLength)
+        _ = window.append(buffer)
+        try await Task.sleep(for:.milliseconds(20))
+      }
+      check("Speech stops playback",events == 1 && !voice.speaking)
+      check("First words retained",window.finish().count >= frames)
+      feed.emit("Run","Complete","Includes fixture leading silence",online:false,ms:frames/16)
+    } catch { check("Fixture available",false) }
   }
 }
 #endif

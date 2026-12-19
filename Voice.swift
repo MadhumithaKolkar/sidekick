@@ -14,7 +14,56 @@ import Vision
   @Published var listening = false
   @Published var decoding = false
   @Published var method = ""
+  var interrupted: (() -> Void)?
   var window: AudioWindow?
+  private var clip: AVAudioPlayer?
+  private var listenLimit: Task<Void, Never>?
+  static let phrases: [String:[String]] = {
+    guard let url = Bundle.main.url(forResource:"lines",withExtension:"json",subdirectory:"Prompts"),
+          let bytes = try? Data(contentsOf:url),
+          let lines = try? JSONDecoder().decode([String:[String]].self,from:bytes) else { return [:] }
+    return lines
+  }()
+  static func phrase(_ key: String, _ language: String) -> String {
+    let index = language == "English" ? 0 : language == "Hindi" ? 1 : 2
+    guard let all = phrases[key], all.indices.contains(index) else { return "I'm here." }
+    return all[index]
+  }
+  static func audioURL(_ text: String) -> URL? {
+    for (key, values) in phrases {
+      if let i = values.firstIndex(of:text) {
+        return Bundle.main.url(forResource:key+String(i),withExtension:"m4a",subdirectory:"Prompts")
+      }
+    }
+    return nil
+  }
+  static func bestVoice(_ locale: String) -> AVSpeechSynthesisVoice? {
+    let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+      $0.language.hasPrefix(String(locale.prefix(2))) && $0.gender == .female
+    }
+    func score(_ voice: AVSpeechSynthesisVoice) -> Int {
+      Int(voice.quality.rawValue)*10 + (voice.language == locale ? 3 : 0)
+    }
+    return candidates.max { score($0) < score($1) } ?? AVSpeechSynthesisVoice(language:locale)
+  }
+  func hush() {
+    clip?.stop()
+    clip = nil
+    speaker.stopSpeaking(at:.immediate)
+  }
+  var speaking: Bool { clip?.isPlaying == true || speaker.isSpeaking }
+  func followUp(update: @escaping (String) -> Void, fail: @escaping (String) -> Void) {
+    guard !listening, !decoding, Self.privateOutput, AVAudioApplication.shared.recordPermission == .granted else { return }
+    voiceDraft = nil
+    do {
+      try beginWhisper("auto",update:update,fail:fail)
+      let id = token
+      listenLimit = Task { [weak self] in
+        do { try await Task.sleep(for:.seconds(15)) } catch { return }
+        if self?.token == id { self?.stop() }
+      }
+    } catch { stop() }
+  }
   var finishCapture: (() -> Void)?
   var voiceDraft: String?
   var onRecognition: ((String, Int) -> Void)?
@@ -23,7 +72,7 @@ import Vision
     _ locale: String, update: @escaping (String) -> Void, fail: @escaping (String) -> Void
   ) throws {
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: .defaultToSpeaker)
+    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
     try session.setActive(true)
     let node = engine.inputNode
     let format = node.outputFormat(forBus: 0)
@@ -31,7 +80,7 @@ import Vision
       throw CocoaError(.featureUnsupported)
     }
     let audio = AudioWindow()
-    window = audio
+    bindSpeechStart(audio)
     let id = token
     method = "Whisper · on device"
     finishCapture = { [weak self] in
@@ -62,11 +111,35 @@ import Vision
     listening = true
     try engine.start()
   }
+  func bindSpeechStart(_ audio: AudioWindow) {
+    window = audio
+    let current = token
+    audio.speechBegan = { [weak self] in
+      Task { @MainActor in
+        guard let self, self.token == current, self.listening, self.speaking else { return }
+        self.hush()
+        self.interrupted?()
+        self.method = "Listening · interrupted"
+      }
+    }
+  }
+  #if DEBUG
+  func silentClip(_ audio: AudioWindow) -> Bool {
+    guard let url = Self.audioURL(Self.phrase("danger","English")),
+      let player = try? AVAudioPlayer(contentsOf:url) else { return false }
+    player.volume = 0
+    clip = player
+    bindSpeechStart(audio)
+    listening = true
+    return player.play()
+  }
+  #endif
   let engine = AVAudioEngine(), speaker = AVSpeechSynthesizer()
   var task: SFSpeechRecognitionTask?, request: SFSpeechAudioBufferRecognitionRequest?
   var token = UUID()
   func stop() {
     token = UUID()
+    listenLimit?.cancel()
     window = nil
     finishCapture = nil
     decoding = false
@@ -82,7 +155,7 @@ import Vision
   func start(_ locale: String, update: @escaping (String) -> Void, fail: @escaping (String) -> Void)
     async
   {
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     guard !listening, !decoding else { return }
     voiceDraft = nil
     guard await AVAudioApplication.requestRecordPermission() else {
@@ -105,7 +178,7 @@ import Vision
       method = "Apple speech · on device"
       do {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: .defaultToSpeaker)
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
         try session.setActive(true)
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
@@ -146,9 +219,15 @@ import Vision
     }
   }
   func say(_ text: String, _ locale: String) {
-    speaker.stopSpeaking(at: .immediate)
+    hush()
+    if let url = Self.audioURL(text), let player = try? AVAudioPlayer(contentsOf:url), player.play() {
+      clip = player
+      return
+    }
     let line = AVSpeechUtterance(string: text)
-    line.voice = AVSpeechSynthesisVoice(language: locale)
+    line.rate = 0.53
+    line.pitchMultiplier = 1.02
+    line.voice = Self.bestVoice(locale)
     speaker.speak(line)
   }
 }

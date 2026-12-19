@@ -75,7 +75,7 @@ struct Talk: View {
         }
         Button {
           a.db.speak.toggle()
-          if !a.db.speak { v.speaker.stopSpeaking(at: .immediate) }
+          if !a.db.speak { v.hush() }
         } label: {
           Image(systemName: a.db.speak ? "speaker.wave.2" : "speaker.slash").frame(
             width: 44, height: 44

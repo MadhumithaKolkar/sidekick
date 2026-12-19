@@ -93,6 +93,7 @@ extension Log {
     var failed = false
     var cloud = false
     if approved && connected && Meter.canStart(spend), let url = Self.plannerURL {
+      signalRoute("Cloud · Gemini", "Approved comparison · fixed topic only")
       status = "Calling Gemini · Comparing trade-offs"
       feed.emit(
         "Policy", "Cloud approved", "Fixed topic + language only · Budget reserved", online: true)

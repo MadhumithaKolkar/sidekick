@@ -7,7 +7,9 @@ python3 Dashboard/stress.py
 bash Dashboard/fixtures.sh
 mkdir -p build/SpeechFixtures
 cp build/audio/{en,hi,mix,hi2,mix2,neutral}.wav build/SpeechFixtures/
-for folder in Stress SpeechFixtures; do
+mkdir -p build/Conversation
+cp Dashboard/CallerAudio/*.wav build/Conversation/
+for folder in Stress SpeechFixtures Conversation; do
   xcrun devicectl device copy to --device "$device" --domain-type appDataContainer \
     --domain-identifier in.sidekick.voicehack --source "$PWD/build/$folder" \
     --destination "Documents/$folder" >/dev/null

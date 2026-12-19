@@ -115,3 +115,26 @@ enum Router {
     }
   }
 }
+
+// Recall answers are rendered from explicit claims, with no generated relationships.
+enum RecallAnswer {
+  static func render(_ raw: String) -> String {
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    for prefix in ["please remember that ", "remember that ", "remember ", "yaad rakho ki ", "yaad rakho ", "याद रखो कि ", "याद रखो "] {
+      if text.lowercased().hasPrefix(prefix) {
+        text = String(text.dropFirst(prefix.count))
+        break
+      }
+    }
+    text = text.replacingOccurrences(of: #"(?i)\brazor\s*pay\b"#, with: "Razorpay", options: .regularExpression)
+    text = text.replacingOccurrences(of: #"(?i)^my friend ([\p{L}]+) works at (.+)$"#,
+      with: "$1 is your friend who works at $2", options: .regularExpression)
+    text = text.replacingOccurrences(of: #"(?i)^i am "#, with: "You are ", options: .regularExpression)
+      .replacingOccurrences(of: #"(?i)^i (live|work|owe|parked|left|kept) "#, with: "You $1 ", options: .regularExpression)
+      .replacingOccurrences(of: #"(?i)\bmy\b"#, with: "your", options: .regularExpression)
+      .replacingOccurrences(of: #"(?i)^mera "#, with: "Aapka ", options: .regularExpression)
+      .replacingOccurrences(of: #"^मेरा "#, with: "आपका ", options: .regularExpression)
+    if let first = text.first { text = first.uppercased() + text.dropFirst() }
+    return text.isEmpty ? raw : text
+  }
+}
