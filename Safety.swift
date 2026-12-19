@@ -1141,72 +1141,75 @@ extension Assistant {
     do {
       try await Task.sleep(for:.milliseconds(800))
       try sessionReady()
-      online = true
-      simulate = false
-      let grid = Area(12.975,77.595)
-      download(grid)
-      demoCaption = "Online  ·  Map"
-      demoLine = "Downloading a public test area for offline use."
-      let files = ["memory","recall","hindi","mixed","start","where","scene"]
-      var lines = [String:String]()
-      for name in files {
-        lines[name] = try await decodeFixture(name)
-        try await tick()
-      }
-      while fetching { try await tick() }
       simulate = true
-      if let data = try? Data(contentsOf:mapFolder.appending(path:grid.id + ".json")),
-         let saved = try? JSONDecoder().decode(Area.self,from:data), saved.paths > 0 {
-        demoMap = mapCard(saved)
-        demoCaption = "Offline  ·  Map ready"
-        demoLine = String(saved.paths) + " paths available on this phone."
-        feed.emit("Check","Cached map","Reopened with app networking disabled",online:false,status:"passed")
-        for _ in 0..<38 { try await tick() }
-        demoMap = nil
+      live = true
+      wakeArmed = true
+      defer { live = false }
+      hardwareCheck = true
+      book.autoPhoto = true
+      func verify(_ label:String, _ ok:Bool) throws {
+        feed.emit("Check",label,"Staged audio · on device",online:false,status:ok ? "passed":"failed")
+        if !ok { throw CocoaError(.fileReadUnknown) }
       }
-      for name in files {
-        guard let text = lines[name], !text.isEmpty else { throw CocoaError(.fileReadUnknown) }
-        try sessionReady()
-        if name == "start" {
-          hardwareCheck = true
-          book.autoPhoto = true
-          demoCaption = "Camera next"
-          demoLine = "Aim at the blank surface now."
-          for _ in 0..<55 { try await tick() }
-        }
-        let lang = SpeechQuality.language(text) ?? "English"
-        demoCaption = "Caller  ·  " + lang
-        demoLine = text
-        let clip = try AVAudioPlayer(contentsOf: URL.documentsDirectory.appending(path:"Conversation/new-" + name + ".wav"))
+      for name in ["wakeSafety","worry","where","start","scene"] {
+        let waking = name == "wakeSafety"
+        let interrupt = name == "worry"
+        if !interrupt { try sessionReady() }
+        let url = URL.documentsDirectory.appending(path:waking ? "LiveFixtures/wakeSafety.wav" : "Conversation/new-" + name + ".wav")
+        let clip = try AVAudioPlayer(contentsOf:url)
         sound = clip
-        guard clip.play() else { throw CocoaError(.fileReadUnknown) }
-        while clip.isPlaying { try await tick() }
-        draft = text
-        voice.voiceDraft = text
-        await submit(quiet:true)
-        if name == "memory" || name == "recall" {
-          guard let reply = turns.last?.answer else { throw CocoaError(.fileReadUnknown) }
-          try await play(name == "memory" && !db.notes.isEmpty ? Voice.phrase("saved",lang) : reply, language:lang)
-          if name == "recall" {
-            feed.emit("Check","Fact recall","Explicit relationship only",online:false,status:reply == "Priya is your friend who works at Razorpay." ? "passed":"failed")
-          }
-        } else {
-          guard safetyActive else { throw CocoaError(.fileReadUnknown) }
-          if name == "start" {
-            for _ in 0..<125 where album.camera != nil { try await Task.sleep(for:.milliseconds(100)) }
-            guard let rec = album.records.first, book.current?.photos.contains(rec.id) == true else { throw CocoaError(.fileReadUnknown) }
-            demoMap = UIImage(contentsOfFile:album.file(rec,"jpg").path)
-            demoFootnote = "Rear photo saved · Staged test"
-            for _ in 0..<12 { try await Task.sleep(for:.milliseconds(40)) }
-          }
-          if name == "where" {
-            guard book.current?.landmark != nil else { throw CocoaError(.fileReadUnknown) }
-            demoFootnote = "Landmark saved · " + text
-          }
-          try await play(safetyPrompt,language:replyLanguage)
-          feed.emit("Check",name,"Local safety response · " + replyLanguage,online:false,status:"passed")
-          if name == "hindi" || name == "mixed" { pauseSafety() }
+        let f = try AVAudioFile(forReading:url)
+        guard let buf = AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:320) else { throw CocoaError(.fileReadUnknown) }
+        let audio = AudioWindow()
+        if interrupt {
+          try verify("Assistant speaking",voice.speaking)
+          voice.listening = true
+          voice.bindSpeechStart(audio)
         }
+        demoCaption = interrupt ? "Caller · Interrupting" : "Caller"
+        demoLine = "Listening locally…"
+        guard clip.play() else { throw CocoaError(.fileReadUnknown) }
+        var ended = false, tail = 0
+        while !ended {
+          guard Voice.privateOutput, !demoStopped, UIApplication.shared.applicationState == .active else { throw CancellationError() }
+          if f.framePosition < f.length {
+            try f.read(into:buf,frameCount:320)
+          } else {
+            buf.frameLength = 320
+            buf.floatChannelData?[0].update(repeating:0,count:320)
+          }
+          ended = audio.append(buf)
+          if interrupt && voice.listening && !voice.speaking {
+            voice.listening = false
+            try verify("Caller interrupted playback",clip.isPlaying)
+          }
+          if f.framePosition == f.length { tail += 1; if tail > 65 { break } }
+          try await Task.sleep(for:.milliseconds(20))
+        }
+        try verify("Endpoint · " + name,ended && !voice.listening)
+        let text = await OfflineSpeech.shared.decode(audio.finish(),locale:"auto",waiting:waking) ?? ""
+        demoLine = text
+        try verify("Transcript · " + name,!text.isEmpty)
+        await acceptSpeech(text,quiet:true)
+        try verify("Safety · " + name,safetyActive && !wakeArmed)
+        if waking {
+          for _ in 0..<125 where album.camera != nil { try await Task.sleep(for:.milliseconds(100)) }
+          guard let rec = album.records.first, book.current?.photos.contains(rec.id) == true else { throw CocoaError(.fileReadUnknown) }
+          demoMap = UIImage(contentsOfFile:album.file(rec,"jpg").path)
+          try verify("Rear photo saved",demoMap != nil)
+          book.autoPhoto = false
+          demoFootnote = "Rear photo saved · Staged test"
+        }
+        if interrupt { try verify("Panic recognized",book.current?.distressed == true) }
+        if name == "where" { try verify("Landmark saved",book.current?.landmark != nil) }
+        if waking {
+          try sessionReady()
+          demoCaption = "Sidekick · On device"
+          demoLine = safetyPrompt
+          voice.say(safetyPrompt,locale)
+          for _ in 0..<25 where !voice.speaking { try await tick() }
+          for _ in 0..<24 { try await tick() }
+        } else { try await play(safetyPrompt,language:replyLanguage) }
       }
       guard let item = book.current, item.requested, item.followed, let place = item.landmark,
         place.lowercased().contains("metro station"), let rec = album.records.first,

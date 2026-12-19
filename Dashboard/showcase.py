@@ -23,6 +23,8 @@ def copy(source, name):
                    str(source), "--destination", "Documents/" + name],
                    stdout=subprocess.DEVNULL, check=True)
 
+if mode == "--stage":
+    subprocess.run(["bash", "Dashboard/live-fixtures.sh", device], cwd=root, check=True)
 if mode == "--showcase":
     subprocess.run(["bash", "Dashboard/conversation.sh"], cwd=root, check=True)
 shutil.copytree(root / "Dashboard" / "CallerAudio", root / "build" / "Conversation", dirs_exist_ok=True)

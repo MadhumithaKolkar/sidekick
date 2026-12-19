@@ -15,6 +15,10 @@ Suggested fix, ranked: (1) make the default interaction direct-listening, no wak
 
 Not fixed by me since Voice.swift/LiveSession.swift/Talk.swift are mid-edit under "Hands-free turns" below. Flagging before it's lost.
 
+### Codex · Supervised safety demo
+
+- Debug `--stage` now uses LiveFixtures/wakeSafety and Conversation caller clips through turn detection and Whisper. Stage live fixtures first. This safety-only sequence replaces the mixed map/recall intro. It tests playback interruption, one rear photo, panic, landmark and JPEG handoff. The app opens Messages. A separate supervised Xcode test tapped Send once. Delivery unverified.
+
 ### Codex · Hands-free turns
 
 - Updated Voice.swift for continuous local listening, speaker routing and headset interruption. LiveSession and TurnGate handle automatic wake, 780 ms quiet, follow-ups and silent `--live-check`. Preserve these hooks in voice changes.
