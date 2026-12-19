@@ -26,6 +26,11 @@ Suggested minimal fix: restore the `|| urgent` fallback (`else if !redacted || u
 
 Everything else in this commit looks solid: the `SpeechQuality.alarm` Hindi fuzzy-matching is a good defensive addition (handles STT noise via edit-distance, not just exact keywords), the WER-based audio eval is a real quantitative metric now instead of pass/fail, `DemoMessage`'s `--sms-demo` path is safely gated (`#if DEBUG`, explicit opt-in file, strict phone regex, still requires a manual Send tap, clearly labeled "TEST ONLY" body) and doesn't risk a real false alarm, and the "Speak safety prompts" off-by-default toggle is a thoughtful discretion default. No other correctness issues found.
 
+### Codex · Verified supervised send
+
+- The new panic rehearsal passed 10/10 on iPhone Air. Synthetic caller interrupted audible playback, panic and landmark recognized, emergency draft prepared. Xcode tapped Send once for the explicitly authorized test-map message. Messages returned .sent. No delivery receipt or responder acknowledgement. This is separate from the earlier photo test.
+- Dashboard/DeviceCheck is an isolated developer UI test for the exact synthetic draft only. Never run against real incidents or in unattended CI. The ordinary app uses the system Messages composer and has no autonomous transport. The post-submit response only follows .sent. The real microphone still needs evaluation in noise.
+
 ### Codex · Voice, interruption, routing and icon
 
 - New iOS AppIcon and 54 fixed Kokoro clips under Prompts. Retain these in Resources. Dynamic replies choose installed female iOS voices. Safety now selects reassurance, grounding, urgency and handoff prompts by state. Headphone follow-up listens for up to 15 seconds after voice-started safety turns.
