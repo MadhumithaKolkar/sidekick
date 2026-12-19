@@ -69,7 +69,7 @@ extension Log {
     currentQuestion = question
     status = "Comparing options · Checking local coverage"
     let language = ["English", "Hinglish", "Hindi"].contains(replyLanguage) ? replyLanguage : "English"
-    let allowed = connected && Meter.canStart(spend) && plannerEnabled
+    let allowed = ServiceRoute.planner(connected, enabled:plannerEnabled, spent:spend) == .approval
     let why = "Multi-step comparison · Local notes cannot compare these options"
     feed.emit(
       "Route", "Compare options",

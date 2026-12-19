@@ -208,6 +208,25 @@ struct Library: View {
           "Whisper detects English and Hindi on your phone each turn. Mixed language cues help select Hinglish replies."
         ).font(.footnote).foregroundStyle(Color.muted)
       }.card()
+      Text("Automatic SOS").eyebrow()
+      VStack(alignment:.leading,spacing:12) {
+        Toggle("Send via Sidekick SOS",isOn:Binding(get:{a.book.shortcutEnabled == true},set:{
+          a.book.shortcutEnabled = $0
+          if !$0 { AlertHandoff().clear() }
+          a.saveSafety()
+        }))
+        Text("Once configured, an urgent incident or SOS request starts your Shortcut once. Keep your iPhone unlocked. Check Messages for delivery.").font(.footnote)
+        DisclosureGroup("One-time iPhone setup") {
+          Text("Create a shortcut named Sidekick SOS. Add these actions in order.").padding(.top,8)
+          Text("1. Get pending Sidekick SOS")
+          Text("2. Send Message to your trusted number using the previous result. Turn off Show When Run.")
+          Text("3. Finish Sidekick SOS")
+          Text("Allow any iOS prompts. Enable the switch above after setup. Test with your own number first.")
+          Button("Open Shortcuts") { UIApplication.shared.open(URL(string:"shortcuts://")!) }.foregroundStyle(Color.lime)
+        }.font(.footnote)
+        Toggle("Include last saved coordinates",isOn:Binding(get:{a.book.sharePoint == true},set:{a.book.sharePoint = $0; a.saveSafety()}))
+        Text("Fixed alert text only. Photos require separate review. Delivery needs an available messaging service.").font(.caption).foregroundStyle(Color.muted)
+      }.card()
       Text("Privacy").eyebrow()
       VStack(alignment: .leading, spacing: 12) {
         Toggle("Gemini planning", isOn: $a.plannerEnabled).disabled(Assistant.plannerURL == nil)

@@ -97,3 +97,21 @@ The live safety flow uses bundled recordings of fixed replies, rendered locally 
 - Regeneration is optional. Put kokoro-v1.0.onnx and voices-v1.0.bin under build/tts, install kokoro-onnx 0.6.1 and soundfile in an isolated Python 3.11 environment, and run Dashboard/voices.py on macOS. Commit only reviewed prompts and synthetic caller clips. Never commit test identifiers, numbers, photos or message logs.
 
 Safety wording references [NHS breathing guidance](https://www.nhs.uk/mental-health/self-help/guides-tools-and-activities/breathing-exercises-for-stress/), [personal safety guidance](https://www.westmidlands.police.uk/police-forces/west-midlands-police/areas/campaigns/campaigns/staying-safe/) and [India’s emergency response portal](https://112.gov.in/). Sidekick cannot guarantee that anyone received a message or is coming to help.
+
+## Offline intent and judge checks
+
+The phone loads IntentModel.json once. A five-class ridge classifier uses word and character features for threat, distress, navigation, memory and other speech. Only threat and distress can change the conversation. A sufficiently strong match can ask a local safety question when ordinary conversation or ambiguous recall would otherwise win. A positive answer within 30 seconds starts the normal safety interview. The classifier has no tool permissions. Its margin measures score separation, not probability. It reads transcripts and does not infer emotion from vocal tone.
+
+To rebuild from the 122 synthetic training examples, run `python3 Dashboard/train_intent.py` with NumPy installed. The phone needs neither Python nor network access. The held-out text fixtures in Eval.swift check the combined safety decision, not general five-class accuracy. Treat these examples as regression cases after tuning.
+
+Launch a Debug build with `--rubric-check` to exercise classifier routing, Claude’s golden routes, isolated SOS handoff, offline safety, interruptions and synthetic audio. Audio checks require staged fixtures. Open **Judge checks** on the desktop dashboard to inspect individual runs. The golden suite tests intents and proposed routes assuming the planner is enabled and automatic weather is off. It does not verify generated answers, delivery or actual cloud spend.
+
+## One-time setup for automatic text alerts
+
+On the unlocked iPhone create a Shortcut named **Sidekick SOS** with three actions in order.
+
+1. **Get pending Sidekick SOS**
+2. **Send Message** with the previous result as the body and a fixed trusted recipient. Disable **Show When Run**.
+3. **Finish Sidekick SOS**
+
+Enable **Settings → Automatic SOS → Send via Sidekick SOS** after configuration. Start with a self-addressed test and allow iOS permission prompts. Sidekick opens the Shortcut once per eligible incident. The handoff expires after 90 seconds and includes fixed categories and optional coordinates. No computer is required once configured. Photos stay in the manual review path. Cancellation cannot retract a message already sent. Shortcut completion cannot confirm delivery. If the Shortcut fails, check Messages before retrying manually.

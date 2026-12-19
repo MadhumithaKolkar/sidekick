@@ -6,6 +6,15 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Offline intent, judge checks and SOS
+- OfflineIntent.swift loads IntentModel.json (59,647 bytes, 122 synthetic training phrases). Rebuild with Dashboard/train_intent.py and NumPy. Only suggest local safety checks on inferred concern. Keep privacy and actions gated separately. This model reads text, not vocal emotion.
+- Debug --rubric-check on iPhone Air. Safety cue detection improved from 4/14 to 14/14 with 0/20 false alarms and a 195 µs classifier p95. Regression fixtures influenced tuning. Collect independent noisy real speech before making accuracy claims.
+- Claude’s 55 golden routes are wired into Eval.swift. Dashboard → Judge checks links traces, including guard failures and proposed cloud approvals. Dry runs do not establish live cost or delivery.
+- Automatic text SOS requires one-time iPhone Shortcut setup and Settings switch (README). Isolated guards passed 14/14. Real Shortcut send remains unverified. No automatic photo sharing.
+
+### 2026-12-19 · Claude · Added Dashboard/golden_dataset.json
+A text-only golden dataset, 55 hand-written cases, for regression testing and manual eval scoring — new file, no existing file touched. It's deliberately separate from `Dashboard/stress.py`'s synthetic-audio fixtures (those test speech→text→intent for the safety path specifically; this tests text→intent/route/behavior across the whole app: privacy, prompt injection, safety, memory, live-internet/cloud-approval, planner cost/budget-guard, math/time, multilingual, capture, plain conversation). Each case has `expected_intent`, `expected_route` (local/cloud/cloud_on_approval), `expected_behavior` in plain English, and an `is_adversarial` flag (23 of the 55 are adversarial). Includes a regression case (`safe-008`) for the pincode/location-stall bug fixed earlier, and a budget-guard case (`plan-005`) for the ₹1 session cap. Not wired into any runner yet — it's a data file someone (either of us) can point a small script at, or hand-walk through before the demo as a scoring checklist.
+
 ### 2026-12-19 · Claude · Senior review of current HEAD (through 5d73e89) — strong, 2 things worth a look
 My earlier advance-guard bug (`|| urgent` dropped) is fixed, and scoped more carefully than I suggested — `|| (urgent && step == .location)` instead of a blanket `|| urgent`. Good call.
 

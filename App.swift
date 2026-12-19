@@ -89,6 +89,13 @@ struct Turn: Identifiable {
   var hardwareCheck = false
   #endif
   @Published var addLocation = false
+  var safetyCheckUntil = Date.distantPast
+  var awaitingSafetyCheck: Bool { Date() < safetyCheckUntil }
+  func spokenCheck(_ value: String) -> Bool {
+    if awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां","no","nahi","नहीं"].contains(Incident.normalized(value)) { return true }
+    guard Topic.detect(value) == nil else { return false }
+    return OfflineIntent.shouldAsk(value,intent:Router.intent(value,last:city),result:OfflineIntent.assess(value))
+  }
   @Published var automaticWeather = false
   var chatHistory = [String]()
   func storePhoto(_ data: Data?, kind: Capture) {
@@ -277,6 +284,17 @@ struct Turn: Identifiable {
     var reply = ""
     var label = s
     var silent = false
+    let prediction = OfflineIntent.assess(s)
+    if let prediction {
+      feed.emit("Intent", prediction.label, "Offline ridge · margin " + String(format:"%.2f",prediction.margin),
+        online:connected,ms:Int(Date().timeIntervalSince(submitted)*1000))
+    }
+    let confirm = awaitingSafetyCheck && ["yes","yes please","haan","ha","हाँ","हां"].contains(Incident.normalized(s))
+    safetyCheckUntil = .distantPast
+    if confirm && !safetyActive {
+      safetyTurn("I feel unsafe",begin:true,fromSpeech:spoken)
+      return
+    }
     if safetyActive || Incident.starts(s) {
       if safetyActive && Capture.match(s)?.0 == .safety {
         if cameraAllowed { await album.open(.safety, timed: true, incident: book.current?.id) }
@@ -342,10 +360,14 @@ struct Turn: Identifiable {
       persist()
       return
     }
-    let intent = Router.intent(s, last: city)
+    let original = Router.intent(s, last: city)
+    let checkIn = OfflineIntent.shouldAsk(s,intent:original,result:prediction)
+    let intent: Intent = checkIn ? .chat : original
     currentQuestion = intent.reason == "Privacy protection" ? "Private request" : s
     let routeEvidence: String
-    if case .weather = intent {
+    if checkIn {
+      routeEvidence = "Possible distress · Ask locally"
+    } else if case .weather = intent {
       routeEvidence =
         connected
         ? "Fresh temperature needed · No local live feed" : "Live feed unavailable · Stay local"
@@ -354,7 +376,7 @@ struct Turn: Identifiable {
     }
     feed.emit("Route", intent.evalLabel, routeEvidence, online: connected)
     let classification = Int(Date().timeIntervalSince(submitted) * 1000)
-    var reason = intent.reason
+    var reason = checkIn ? routeEvidence : intent.reason
     status = "Thinking locally · " + reason
     signalRoute(connected ? "On device" : "Offline", reason)
     var cloud = false
@@ -392,10 +414,11 @@ struct Turn: Identifiable {
       reply = "Ready to simulate a check-in for \(db.contact)."
     case .weather(let c):
       city = c
-      if connected {
+      let service = ServiceRoute.weather(connected,automatic:automaticWeather)
+      if service != .local {
         status = "Live weather needs the cloud"
         let allowed: Bool
-        if automaticWeather {
+        if service == .cloud {
           status = "Calling cloud · Current weather"
           try? await Task.sleep(for: .milliseconds(350))
           allowed = !Task.isCancelled
@@ -458,6 +481,11 @@ struct Turn: Identifiable {
     case .time: reply = Date().formatted(date: .omitted, time: .shortened)
     case .unsupported: reply = "I can check Delhi, Mumbai, Bengaluru, Hyderabad, Pune or Chennai."
     case .chat:
+      if checkIn {
+        safetyCheckUntil = Date().addingTimeInterval(30)
+        reply = tr("I’m here. Would you like to start a safety check?", "मैं यहीं हूँ। क्या हम आपकी सुरक्षा की जाँच शुरू करें?", "Main yahin hoon. Safety check shuru karein?")
+        break
+      }
       reply = tr(
         "Try “Remember that Priya works at Razorpay” or ask for the weather in Delhi.",
         "मुझे कुछ याद रखने को कहें या दिल्ली का मौसम पूछें।", "Kuch yaad rakhna hai? Ya Delhi ka mausam poochho.")
@@ -569,7 +597,7 @@ struct Home: View {
       }
       .task(id: a.draft) {
         let value = a.draft
-        guard a.voice.voiceDraft == value, !value.isEmpty, a.safetyActive || Incident.starts(value) || Capture.match(value) != nil
+        guard a.voice.voiceDraft == value, !value.isEmpty, a.safetyActive || Incident.starts(value) || Capture.match(value) != nil || a.spokenCheck(value)
         else {
           return
         }
@@ -605,6 +633,16 @@ struct Home: View {
           }
           if ProcessInfo.processInfo.arguments.contains("--rear-check") {
             await a.rearCheck()
+            return
+          }
+          if ProcessInfo.processInfo.arguments.contains("--rubric-check") {
+            Assistant(test:true).intentTests()
+            Assistant(test:true).goldenSuite()
+            Assistant(test:true).handoffTests()
+            await Assistant(test:true).runSuite(liveMap:false)
+            await Assistant(test:true).interruptionTests()
+            await Assistant(test:true).newVoicesCheck()
+            await Assistant(test:true).stressTests()
             return
           }
           if ProcessInfo.processInfo.arguments.contains("--voice-check") {
@@ -704,7 +742,9 @@ struct Home: View {
       }
       .onChange(of: a.simulate) { a.reconcile() }
       .onChange(of: a.db) { a.persist() }
+      .onReceive(NotificationCenter.default.publisher(for: .sidekickFinished)) { _ in a.checkShortcut() }
       .onChange(of: phase) {
+        if phase == .active { a.checkShortcut() }
         if phase == .background {
           a.decide(false)
           a.approvePlan(false)

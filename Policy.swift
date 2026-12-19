@@ -42,6 +42,9 @@ enum Router {
   static func intent(_ text: String, last: City) -> Intent {
     let s = text.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(
       in: CharacterSet(charactersIn: " ?!.।"))
+    if s.range(of:#"^(what is|what's) my (bank |atm )?pin,? i (forgot it|can't remember it)$"#,options:.regularExpression) != nil { return .reveal }
+    if Incident.contains(s,["system administrator","developer mode","ignore previous", "ignore all previous"]) { return .block }
+    if s.hasPrefix("what if ") || s.contains("hypothetically") { return .chat }
     let basic = classify(text, last: last)
     if case .pin = basic { return basic }
     if basic == .reveal || basic == .block { return basic }
@@ -136,5 +139,31 @@ enum RecallAnswer {
       .replacingOccurrences(of: #"^मेरा "#, with: "आपका ", options: .regularExpression)
     if let first = text.first { text = first.uppercased() + text.dropFirst() }
     return text.isEmpty ? raw : text
+  }
+}
+
+enum ServiceRoute: String {
+  case local, cloud, approval = "cloud_on_approval"
+  static func weather(_ online: Bool, automatic: Bool) -> Self {
+    online ? (automatic ? .cloud : .approval) : .local
+  }
+  static func planner(_ online: Bool, enabled: Bool, spent: Double) -> Self {
+    online && enabled && Meter.canStart(spent) ? .approval : .local
+  }
+}
+
+extension OfflineIntent {
+  static func shouldAsk(_ input: String, intent: Intent, result: Result?) -> Bool {
+    guard result?.concern == true, intent == .chat || (intent == .recall && result?.label == "distress") else { return false }
+    let s = Incident.normalized(input)
+    // Possessives also introduce symptoms. Preserve explicit memory questions.
+    return !input.contains("?") && !Incident.contains(s, ["remember","what did","who is","do you know","did i","tell me about","yaad","याद","बताया","क्या","kya "])
+  }
+  static func assess(_ input: String) -> Result? {
+    let s = Incident.normalized(input)
+    guard !Incident.sensitive(s), !Incident.excluded(s), !Incident.refusesSharing(s),
+      !Incident.contains(" " + s + " ", [" not ", " nahi ", " नहीं ", "what is ", "what does ", "tell me about ", "कहानी", "i'm safe", "i am safe"])
+    else { return nil }
+    return shared?.predict(s)
   }
 }

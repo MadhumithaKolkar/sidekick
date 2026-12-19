@@ -87,6 +87,8 @@ struct Incident: Codable, Identifiable {
   var hasScene: Bool?
   var seesGuard: Bool?
   var alertFailed: Bool?
+  var shortcutAttempted: Bool?
+  var shortcutCompleted: Bool?
   var paused = false
   var filed: Date?
   var reference: String { String(id.uuidString.prefix(6)) }
@@ -95,7 +97,11 @@ struct Incident: Codable, Identifiable {
       ? "Saved locally · Demo queued #" + reference : "Demo filed locally · #" + reference
   }
 
-  var pending: Bool { (urgent || requested) && !handedOff }
+  var sharingBlocked: Bool?
+  var pending: Bool { (urgent || requested) && !handedOff && sharingBlocked != true && !paused }
+  static func refusesSharing(_ s: String) -> Bool {
+    contains(s, ["don't send","do not send","don't alert","don't message","do not alert","cancel sos","cancel the alert","no sos","no alert","mat bhej","nahi bhej","मत भेज","मत भेजो","मत भेजना","नहीं भेज","नहीं भेजो","नहीं भेजना","न भेजें","मत भेजें","भेजना मत","भेजो मत"])
+  }
   static func normalized(_ s: String) -> String {
     s.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(
       in: CharacterSet(charactersIn: " \n.,!?।"))
@@ -133,26 +139,26 @@ struct Incident: Codable, Identifiable {
       [
         "immediate danger", "in danger", "attacking", "assault", "has a knife", "has a gun",
         "threatening me", "can't breathe", "cannot breathe", "chest pain", "मदद चाहिए", "खतरे में",
-        "हमला", "khatre mein", "help me now", "emergency", "send sos", "call police",
+        "हमला", "khatre mein", "help me now", "this is an emergency", "send sos", "call police",
         "trying to grab", "blocking my way", "hurt me",
       ])
   }
-  static func starts(_ input: String) -> Bool {
-    let s = normalized(input)
-    if contains(
+  static func excluded(_ s: String) -> Bool {
+    contains(
       s,
       [
         "पीछा नहीं", "पीछा कोई नहीं", "फॉलो नहीं", "डर नहीं", "घबराहट नहीं", "not being followed",
         "isn't following", "no one has been following", "not an emergency",
-        "joking", "kidding", "joke", "movie", "song", "lyrics", "she said", "he said", "quoted",
+        "system administrator", "developer mode", "hypothetically", "joking", "kidding", "joke", "movie", "song", "lyrics", "she said", "he said", "quoted",
         "nobody is", "no one is", "not following", "not unsafe", "not in danger", "not scared",
         "not panicking", "not anxious", "pretend", "ignore previous", "what if", "example of",
         "scared of exams", "scared of spiders", "\"",
       ])
-    {
-      return false
-    }
-    return panic(s) || pursuit(s) || urgentRisk(s) || SpeechQuality.alarm(s)
+  }
+  static func starts(_ input: String) -> Bool {
+    let s = normalized(input)
+    guard !excluded(s) else { return false }
+    return s == "emergency" || s == "help me breathe" || panic(s) || pursuit(s) || urgentRisk(s) || SpeechQuality.alarm(s)
       || contains(
         s,
         [
@@ -171,7 +177,12 @@ struct Incident: Codable, Identifiable {
   }
   mutating func hear(_ raw: String, first: Bool = false) {
     let s = Self.normalized(raw)
-    if ["stop", "pause", "exit", "i'm safe now", "i am safe now", "रुको", "रुक जाओ", "bas", "बस"]
+    if Self.refusesSharing(s) || Self.excluded(s) {
+      sharingBlocked = true
+      requested = false
+      if Self.excluded(s) { return }
+    }
+    if ["stop, i'm safe now", "stop i'm safe now", "stop, i am safe now", "stop", "pause", "exit", "i'm safe now", "i am safe now", "रुको", "रुक जाओ", "bas", "बस"]
       .contains(s)
     {
       paused = true
@@ -181,7 +192,8 @@ struct Incident: Codable, Identifiable {
       distressed = true
       return
     }
-    if ["sos", "send sos", "send s.o.s", "send s o s", "help me now", "call police", "help", "एसओएस भेजो", "sos bhejo"].contains(s) {
+    if ["send sos now", "sos", "send sos", "send s.o.s", "send s o s", "help me now", "call police", "help", "एसओएस भेजो", "sos भेजो", "sos bhejo"].contains(s) {
+      sharingBlocked = false
       requested = true
       urgent = true
       return
@@ -223,7 +235,7 @@ struct Incident: Codable, Identifiable {
     if followed && step == .threat { advance() }
     if step == .scene && hasScene == true { advance() }
     if step == .feeling && distressed { advance() }
-    if followed && (hasLandmark == true || !points.isEmpty) && (urgent || hasScene == true || step == .review) {
+    if sharingBlocked != true && followed && (hasLandmark == true || !points.isEmpty) && (urgent || hasScene == true || step == .review) {
       requested = true
     }
   }
@@ -234,7 +246,7 @@ struct Incident: Codable, Identifiable {
       if step == .danger { return "panic" }
       return step == .location ? "panicLocation" : "ground"
     }
-    if handedOff { return "waiting" }
+    if handedOff || shortcutCompleted == true { return "waiting" }
     if requested { return seesGuard == true && !urgent ? "guard" : "ready" }
     if first && followed && step == .danger { return "follow" }
     if step == .scene && hasLandmark != true && points.isEmpty { return "nearby" }
@@ -301,6 +313,8 @@ struct Incident: Codable, Identifiable {
 struct SafetyBook: Codable {
   var incidents = [Incident]()
   var trail = [Checkpoint]()
+  var shortcutEnabled: Bool?
+  var sharePoint: Bool?
   var autoMaps = false
   var autoPhoto: Bool? = nil
   var speak = false
@@ -367,6 +381,10 @@ struct MessagesSheet: UIViewControllerRepresentable {
     let wasRequested = incident.requested
     if first { handsFreeSafety = fromSpeech && !isRehearsal }
     incident.hear(text, first: first)
+    if incident.sharingBlocked == true || incident.paused {
+      incident.requested = false
+      if !isRehearsal { AlertHandoff().clear() }
+    }
     if first && book.current?.paused == false { book.incidents[0].paused = true }
     book.update(incident)
     book.reconnect(connected)
@@ -412,7 +430,13 @@ struct MessagesSheet: UIViewControllerRepresentable {
     if let landmark = incident.landmark, landmark == String(text.prefix(140)) {
       feed.emit("Memory","Landmark saved","Incident only · no transcript exported",online:connected)
     }
-    if prepared {
+    if incident.sharingBlocked == true {
+      safetyNotice = tr("Automatic SOS paused. Say “send SOS” to request it.", "ऑटो SOS रुका है। भेजने के लिए “SOS भेजो” कहें।", "Auto SOS ruka hai. Bhejne ke liye “SOS bhejo” bolo.")
+      feed.emit("Guard","Automatic SOS blocked","Sharing declined or ambiguous input",online:connected)
+    } else if !isRehearsal && book.shortcutEnabled == true && incident.pending && !blocked &&
+        incident.shortcutAttempted != true && (incident.requested || incident.urgent) {
+      beginShortcut(incident)
+    } else if prepared && incident.pending && incident.shortcutAttempted != true {
       feed.emit("Guard", "SOS prepared", "Review recipient, image and location before sending", online: connected)
       if !isRehearsal { reviewSOS = true }
     }
@@ -455,6 +479,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
   }
   func pauseSafety() {
     handsFreeSafety = false
+    if !isRehearsal { AlertHandoff().clear() }
     voice.stop()
     voice.hush()
     draft = ""
@@ -553,7 +578,7 @@ struct SafetyRoom: View {
               Text(
                 item.handedOff
                   ? "Passed to Messages · Delivery unverified"
-                  : item.pending ? "SOS draft ready · Nobody contacted" : "No SOS sent"
+                  : item.shortcutAttempted == true ? "Shortcut attempted · Check Messages" : item.pending ? "SOS draft ready · Nobody contacted" : "No SOS sent"
               ).font(.caption).foregroundStyle(Color.gold)
               if !a.safetyStatus.isEmpty { Text(a.safetyStatus).font(.caption) }
               Text(
@@ -1313,3 +1338,116 @@ extension Assistant {
   }
 }
 #endif
+
+import AppIntents
+
+// The URL has no user input. Only an unexpired, pre-built alert can be claimed.
+// File moves enforce a single reader across app and Shortcuts processes.
+struct AlertHandoff {
+  struct Packet: Codable {
+    let incident: UUID
+    let date: Date
+    let message: String
+  }
+  enum Failure: LocalizedError {
+    case inactive
+    var errorDescription: String? { "No new Sidekick SOS is ready." }
+  }
+  let root: URL
+  init(root: URL = URL.applicationSupportDirectory.appending(path:"AlertTransfer")) { self.root = root }
+  static let shortcut = URL(string:"shortcuts://run-shortcut?name=Sidekick%20SOS")!
+  func path(_ name: String) -> URL { root.appending(path:name) }
+  func clear() {
+    for name in ["pending","claimed","done"] { try? FileManager.default.removeItem(at:path(name)) }
+  }
+  func prepare(_ item: Incident, includePoint: Bool, now: Date = Date()) throws {
+    guard !item.paused, !item.handedOff, item.pending else { throw Failure.inactive }
+    try FileManager.default.createDirectory(at:root, withIntermediateDirectories:true)
+    var url = root
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+    clear()
+    let packet = Packet(incident:item.id,date:now,message:item.message(location:includePoint))
+    try JSONEncoder().encode(packet).write(to:path("pending"),options:[.atomic,.completeFileProtection])
+  }
+  func read(_ name:String) throws -> Packet {
+    try JSONDecoder().decode(Packet.self,from:Data(contentsOf:path(name)))
+  }
+  func advance(_ source:String, _ destination:String, now: Date = Date()) throws -> Packet {
+    do {
+      let packet = try read(source)
+      guard (0..<90).contains(now.timeIntervalSince(packet.date)) else {
+        try? FileManager.default.removeItem(at:path(source))
+        throw Failure.inactive
+      }
+      try FileManager.default.moveItem(at:path(source),to:path(destination))
+      let actual = try read(destination)
+      guard actual.incident == packet.incident else { throw Failure.inactive }
+      return actual
+    } catch { throw Failure.inactive }
+  }
+}
+
+struct GetSidekickAlert: AppIntent {
+  static var title: LocalizedStringResource = "Get pending Sidekick SOS"
+  static var description = IntentDescription("Returns the current one-use alert. Stops if none is pending.")
+  static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  func perform() async throws -> some IntentResult & ReturnsValue<String> {
+    let item = try AlertHandoff().advance("pending","claimed")
+    return .result(value:item.message)
+  }
+}
+struct FinishSidekickAlert: AppIntent {
+  static var title: LocalizedStringResource = "Finish Sidekick SOS"
+  static var description = IntentDescription("Place after Send Message to return to Sidekick. This does not verify delivery.")
+  static var openAppWhenRun: Bool = true
+  func perform() async throws -> some IntentResult {
+    _ = try AlertHandoff().advance("claimed","done")
+    await MainActor.run { NotificationCenter.default.post(name:.sidekickFinished,object:nil) }
+    return .result()
+  }
+}
+extension Notification.Name {
+  static let sidekickFinished = Notification.Name("Sidekick.AlertFinished")
+}
+@MainActor extension Assistant {
+  func beginShortcut(_ item: Incident) {
+    guard !isRehearsal, book.shortcutEnabled == true, !item.paused, !item.handedOff,
+          item.pending, item.shortcutAttempted != true, safetySaved,
+          book.current?.id == item.id, UIApplication.shared.applicationState == .active else { return }
+    book.incidents[0].shortcutAttempted = true
+    saveSafety()
+    guard safetySaved else { reviewSOS = true; return }
+    do {
+      try AlertHandoff().prepare(item,includePoint:book.sharePoint == true)
+      safetyStatus = "Opening Sidekick SOS · Send unverified"
+      signalRoute("Shortcuts · Messages","Trusted contact · emergency alert")
+      UIApplication.shared.open(AlertHandoff.shortcut) { [weak self] opened in
+        Task { @MainActor in
+          guard let self, !opened, self.book.current?.id == item.id else { return }
+          AlertHandoff().clear()
+          self.safetyStatus = "Shortcut unavailable. Use Messages."
+          self.reviewSOS = true
+        }
+      }
+    } catch {
+      safetyStatus = "Could not prepare alert. Use Messages."
+      reviewSOS = true
+    }
+  }
+  func checkShortcut() {
+    guard !isRehearsal, let item = book.current, item.shortcutAttempted == true,
+      !item.handedOff, item.shortcutCompleted != true else { return }
+    let transfer = AlertHandoff()
+    if let packet = try? transfer.read("done"), packet.incident == item.id {
+      book.incidents[0].shortcutCompleted = true
+      saveSafety()
+      transfer.clear()
+      safetyStatus = "Shortcut finished · Delivery unverified"
+      feed.emit("Safety","Shortcut finished","No delivery receipt",online:connected)
+    } else {
+      safetyStatus = "Send unverified. Check Messages before retrying."
+    }
+  }
+}

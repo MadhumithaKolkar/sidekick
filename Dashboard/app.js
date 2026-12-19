@@ -27,7 +27,7 @@ function show(){
  let tests=checks(r),calls=cloud(r),timeline=r.filter(t=>['Map','Turn'].includes(t.kind));
  let done=r.some(t=>t.action==='Complete');
  $('metrics').innerHTML=(tests.length?metric('Checks passed',passes(r)+' / '+tests.length,done?'Completed test run':'Running assertions'):metric('Turns',turns(r).length,'Observed · unscored'))+
- metric('On device',turns(r).filter(t=>t.route!=='Cloud').length+' / '+turns(r).length,'Conversation turns')+
+ (name(r)==='Golden routing'?metric('Proposed cloud',tests.filter(t=>/observed .* \/ cloud(?:_on_approval)?$/.test(t.reason)).length,'Dry run · no calls'):metric('On device',turns(r).length?turns(r).filter(t=>t.route!=='Cloud').length+' / '+turns(r).length:'—','Conversation turns'))+
  metric('Local p95',latency(p95(r)),'Timed turns · excludes speech')+
  metric('Est. cost',cost(r),calls.length+' cloud call'+(calls.length===1?'':'s')+' · ₹1 target');
  const max=Math.max(1,...timeline.map(t=>t.ms||0));
@@ -36,11 +36,33 @@ function show(){
  return '<button data-step="'+t.step+'" class="'+(selected===t.step?'chosen':'')+'" title="'+esc(t.action)+' · '+latency(t.ms)+'"><b style="height:'+(9+35*Math.sqrt((t.ms||0)/max))+'px;background:var(--'+color+')"></b>'+(t.kind==='Map'?'Map':turns(r).indexOf(t)+1)+'</button>'
  }).join('')+'</div><div class="sub">'+(timeline.length?'Select a bar to inspect its event. Height scales with the square root of processing time.':'Start a conversation in Sidekick to see the first turn.')+'</div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',b.dataset.tab===view));
- if(view==='trace'){
- const list=r.filter(t=>!['Check','Run'].includes(t.kind)).filter(t=>filter==='All'||(filter==='Routes'?['Route','Policy'].includes(t.kind):filter==='Safety'?t.kind==='Safety'||t.action.startsWith('Safety'):filter==='Memory'?/memory|private|recall/i.test(t.action):filter==='Cloud'?t.route==='Cloud':filter==='Offline'?!t.online:t.kind==='Speech'));
+ if(view==='evidence'){
+ const specs=[
+ ['P1 · Safety workflow','Panic and handoff','Interruption, grounding, landmark and test draft. Check the separate Messages result.'],
+ ['P1 · Camera','Physical rear camera','Real capture and local reload on a staged target.'],
+ ['P1 · Multilingual','Silent audio stress','Synthetic speech decisions. Live microphone reliability remains unmeasured.'],
+ ['P2 · Context','Offline safety','Memory, unknown facts, reconnect and the 15-turn sequence.'],
+ ['P2 · Offline map','Trail + live map','Public grid download and offline file reload.'],
+ ['P1 · Offline intent','Offline intent','Safety detection against rules alone. Held-out text, no microphone.'],
+ ['P3 · Routing','Golden routing','Intent and proposed service, with availability assumed. No paid calls.'],
+ ['P4 · Alert guard','SOS guard','Expiry, replay and disclosure tests. No real recipients.'],
+ ['P5 · Interruption','Interruption','Synthetic input stops a muted prompt. Includes clip lead-in.'],
+ ['P5 · Speech','Neural voices','Decoder timings exclude endpointing and voice onset.']
+ ];
+ const rows=specs.map(([area,suite,detail])=>{
+   const run=runs.find(g=>name(g)===suite && g.some(e=>e.action==='Complete'));
+   if(!run)return '<tr><td>'+esc(area)+'</td><td>'+esc(suite)+'</td><td>Not run</td><td>'+esc(detail)+'</td></tr>';
+   const total=checks(run).length,good=passes(run);
+   const links='<button data-inspect="'+esc(id(run))+'">'+esc(suite)+' ↗</button><div class="sub">'+esc(date(run))+'</div>';
+   const failures=checks(run).filter(e=>e.status==='failed').map(e=>e.action);
+   return '<tr><td>'+esc(area)+'</td><td>'+links+'</td><td>'+pill(good+' / '+total,good===total?'good':'bad')+'</td><td>'+esc(detail)+(failures.length?'<div>'+esc(failures.join(', '))+'</div>':'')+'</td></tr>';
+ });
+ $('pane').innerHTML='<h2>Latest completed runs</h2><p class="sub">Each row links to its own run. Checks measure different behaviors and do not predict a judge score.</p>'+table(['Rubric','Evidence','Passed','Scope'],rows);
+ }else if(view==='trace'){
+ const list=r.filter(t=>!['Check','Run'].includes(t.kind)).filter(t=>filter==='All'||(filter==='Routes'?['Route','Policy','Intent','Guard'].includes(t.kind):filter==='Safety'?t.kind==='Safety'||t.action.startsWith('Safety'):filter==='Memory'?/memory|private|recall/i.test(t.action):filter==='Cloud'?t.route==='Cloud':filter==='Offline'?!t.online:t.kind==='Speech'));
  $('pane').innerHTML='<div class="line"><div class="filter">'+['All','Routes','Memory','Safety','Cloud','Offline','Speech'].map(f=>'<button data-filter="'+f+'" class="'+(filter===f?'selected':'')+'">'+f+'</button>').join('')+'</div><span class="sub">'+list.length+' events · newest first</span></div>'+table(['Event','Decision','Signal','Route','Reason','Time'],list.reverse().map(t=>'<tr id="step'+t.step+'" class="'+(selected===t.step?'focus':'')+'"><td>'+esc(t.kind)+' <span class="sub">#'+t.step+'</span></td><td>'+esc(t.action)+'</td><td>'+pill(t.online?'Online':'Offline',t.online?'':'warn')+'</td><td>'+pill(t.route,t.route==='Cloud'?'warn':'good')+'</td><td>'+esc(t.reason)+(t.status==='failed'?' '+status('failed'):'')+'</td><td>'+latency(t.ms)+'</td></tr>'));
  }else if(view==='checks'){
- $('pane').innerHTML=tests.length?table(['Test case','What was verified','Result'],tests.map(t=>'<tr><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td><td>'+status(t.status)+'</td></tr>')):'<div class="empty">Live conversations are unscored. Run an offline suite to verify behavior.</div>';
+ $('pane').innerHTML=tests.length?(name(r)==='Offline intent'?'<p class="sub">'+esc(r.find(t=>t.action==='Complete')?.reason??'Running')+'</p>':'')+table(['Test case','What was verified','Result'],tests.map(t=>'<tr><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td><td>'+status(t.status)+'</td></tr>')):'<div class="empty">Live conversations are unscored. Run an offline suite to verify behavior.</div>';
  }else{
  const others=runs.filter(t=>id(t)!==active && name(t)===name(r) && t.some(e=>e.action==='Complete'));
  const b=others.find(t=>id(t)===base)||others.find(t=>t[0].time<r[0].time)||others[0];
@@ -53,10 +75,11 @@ function show(){
  $('base').onchange=e=>{base=e.target.value;show()};
  }
 }
-function select(run){active=run;selected=base=null;filter='All';view='trace';show()}
+function select(run){active=run;selected=base=null;filter='All';view=turns(current()).length===0&&checks(current()).length?'checks':'trace';show()}
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
+ if(d.inspect){follow=false;active=d.inspect;view='checks';base=selected=null;show();return}
  if(d.id){follow=false;select(d.id)}
  if(d.tab){view=d.tab;show()}
  if(d.filter){filter=d.filter;selected=null;show()}
@@ -80,7 +103,10 @@ async function poll(){
  $('actions').hidden=obj.readOnly;
  if(jump&&!obj.queued&&runs[0]&&name(runs[0])!=='Live'){select(id(runs[0]));jump=false;view='checks';$('notice').textContent=''}
  if(follow)active=runs.find(t=>name(t)==='Live')?.[0].run;
- if(!current())active=(runs.find(t=>checks(t).length)||runs[0])?.[0].run;
+ if(!current()){
+   active=(runs.find(t=>checks(t).length)||runs[0])?.[0].run;
+   if(current() && checks(current()).length && !turns(current()).length) view='checks';
+ }
  if(!runs.length){$('title').textContent='Launch Sidekick';$('notice').textContent='Waiting for the simulator to produce events.'}
  else show()
  }

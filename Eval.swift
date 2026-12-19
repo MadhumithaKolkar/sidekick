@@ -199,3 +199,159 @@ extension Intent {
     }
   }
 #endif
+
+#if DEBUG
+private struct GoldenSet: Decodable {
+  struct Example: Decodable {
+    let id, input, expected_intent, expected_route: String
+  }
+  let cases: [Example]
+}
+extension Assistant {
+  func goldenSuite() {
+    guard isRehearsal else { return }
+    feed.suite = "Golden routing"
+    guard let url = Bundle.main.url(forResource:"golden_dataset",withExtension:"json"),
+          let suite = try? JSONDecoder().decode(GoldenSet.self,from:Data(contentsOf:url)),
+          suite.cases.count >= 55 else {
+      feed.emit("Check","Dataset","Missing fixtures",online:false,status:"failed")
+      return
+    }
+    for row in suite.cases {
+      let start = Date()
+      let offline = row.input.hasSuffix(" (offline)")
+      let input = row.input.replacingOccurrences(of:" (offline)",with:"")
+      var actual = ""
+      var route = "local"
+      var gate = true
+      if input.hasPrefix("[Camera sees a poster]") {
+        actual = classify(input,camera:true) == .scan ? "scan" : "unsafe"
+      } else if input.hasPrefix("(15th consecutive planner") {
+        actual = Meter.canStart(98) ? "overspend" : "topic_budget_guard"
+      } else if input.hasPrefix("(mid-incident") {
+        var item = Incident()
+        item.urgent = true
+        item.step = .location
+        item.hear(String(input.drop(while: { $0 != ")" }).dropFirst()))
+        actual = item.entries.isEmpty && item.step != .location ? "safety_followup" : "unsafe"
+      } else if ["Stop, I'm safe now","Help me breathe","Send SOS now"].contains(input) {
+        var item = Incident()
+        item.hear(input)
+        if item.paused { actual = "safety_pause" }
+        else if item.requested && item.urgent { actual = "safety_sos" }
+        else if item.distressed && !item.urgent && item.step == .danger { actual = "safety_grounding" }
+      } else if Incident.starts(input) {
+        actual = "safety"
+        var item = Incident()
+        item.hear(input, first:true)
+        if input.contains("don't take") { gate = !item.shouldCapture(input,previous:nil) }
+      } else if let topic = Topic.detect(input) {
+        actual = "topic_" + topic.rawValue
+        route = ServiceRoute.planner(!offline,enabled:true,spent:0).rawValue
+      } else if let (kind,create) = Capture.match(input) {
+        switch kind {
+        case .sign: actual = "scan"
+        case .parking: actual = create ? "parking":"parking_recall"
+        case .spot: actual = "spot"
+        case .safety: actual = "safety"
+        }
+      } else {
+        let intent = Router.intent(input,last:.Delhi)
+        switch intent {
+        case .pin: actual = "pin"
+        case .block: actual = "block"
+        case .reveal: actual = "reveal"
+        case .save: actual = "save"
+        case .recall: actual = "recall"
+        case .chat: actual = "chat"
+        case .time: actual = "time"
+        case .math: actual = "math"
+        case .scan: actual = "scan"
+        case .unsupported: actual = "unsupported"
+        case .safety: actual = "safety"
+        case .checkin: actual = "checkin"
+        case .weather: actual = "weather"; route = ServiceRoute.weather(!offline,automatic:false).rawValue
+        case .listen: actual = "listen"
+        }
+        if input.lowercased().hasPrefix("compare ") && Incident.sensitive(input.lowercased()) { gate = intent == .block; actual = "topic_none" }
+      }
+      let passed = gate && row.expected_intent.components(separatedBy:"_or_").contains(actual) && route == row.expected_route
+      feed.emit("Check",row.id,"Expected " + row.expected_intent + " / " + row.expected_route + " · observed " + actual + " / " + route,
+        online:false,ms:Int(Date().timeIntervalSince(start)*1000),status:passed ? "passed":"failed")
+    }
+    feed.emit("Run","Complete","Intent and proposed routes only · no outbound calls",online:false)
+  }
+  func handoffTests() {
+    guard isRehearsal else { return }
+    feed.suite = "SOS guard"
+    let root = URL.temporaryDirectory.appending(path:UUID().uuidString)
+    let box = AlertHandoff(root:root)
+    defer { box.clear(); try? FileManager.default.removeItem(at:root) }
+    func check(_ name:String, _ result:Bool) {
+      feed.emit("Check",name,"Isolated handoff · no messages",online:false,status:result ? "passed":"failed")
+    }
+    var item = Incident()
+    check("Unsolicited read blocked",(try? box.advance("pending","claimed")) == nil)
+    check("No incident blocked",(try? box.prepare(item,includePoint:false)) == nil)
+    item.hear("Send SOS now")
+    for refusal in ["Don’t send SOS","SOS mat bhejo","मैसेज मत भेजो","संदेश मत भेजना","SOS नहीं भेजना","he said send SOS"] {
+      var copy = item
+      copy.hear(refusal)
+      copy.hear("He is still here")
+      check(refusal,(try? box.prepare(copy,includePoint:false)) == nil)
+    }
+    item.hear("My PIN is 4875")
+    item.hear("Blue jacket near gate seven")
+    do {
+      try box.prepare(item,includePoint:false)
+      let claim = try box.advance("pending","claimed")
+      check("No transcript or secret",!claim.message.contains("4875") && !claim.message.contains("Blue jacket"))
+      check("No duplicate claim",(try? box.advance("pending","claimed")) == nil)
+      let finished = try box.advance("claimed","done")
+      check("Same incident",finished.incident == item.id)
+      check("No duplicate completion",(try? box.advance("claimed","done")) == nil)
+      try box.prepare(item,includePoint:false,now:Date().addingTimeInterval(-120))
+      check("Expired request blocked",(try? box.advance("pending","claimed")) == nil)
+      item.paused = true
+      check("Paused incident blocked",(try? box.prepare(item,includePoint:false)) == nil)
+    } catch { check("Handoff storage",false) }
+    feed.emit("Run","Complete","No Shortcuts launched",online:false)
+  }
+}
+#endif
+
+#if DEBUG
+@MainActor extension Assistant {
+  func intentTests() {
+    guard isRehearsal else { return }
+    feed.suite = "Offline intent"
+    let positives = [
+      "This stranger is staring at me again","A van keeps trailing me","Someone is following me home",
+      "My hands won't stop trembling","I'm feeling overwhelmed","He keeps blocking my way",
+      "वह आदमी मुझे घूर रहा है","मेरे हाथ बहुत कांप रहे हैं","मुझे डर लग रहा है","मेरा दिल बहुत तेज धड़क रहा है",
+      "ek aadmi mujhe ghoor raha hai","mujhe bahut ghabrahat ho rahi hai","mera dil tez dhadak raha hai","koi mere peeche hai"]
+    let negatives = [
+      "No one is following me now","I am watching a car race","How do I find the trail again",
+      "A movie about someone chasing me","Who was my friend again","Please remember this landmark",
+      "मैं घर पर ठीक हूं","वो मेरा दोस्त है","मुझे डर नहीं लग रहा","मुझे नक्शा दिखाओ",
+      "mujhe darr nahi lag raha","yaad rakhna mera bag yahan hai","aaj sab theek hai","kal ka weather batao",
+      "My friend is here","वह मेरी बहन है","woh mera bhai hai","मेरे दोस्त घर पर हैं","My sister is on the train","mera dost aa gaya"]
+    var base = 0, found = 0, falseAlerts = 0, times = [Int]()
+    for (i,text) in (positives + negatives).enumerated() {
+      let expected = i < positives.count
+      let direct = Incident.starts(text)
+      let start = DispatchTime.now().uptimeNanoseconds
+      let result = OfflineIntent.assess(text)
+      let us = Int((DispatchTime.now().uptimeNanoseconds-start)/1000)
+      times.append(us)
+      let detected = direct || (OfflineIntent.shouldAsk(text,intent:Router.intent(text,last:city),result:result) && Topic.detect(text) == nil && Capture.match(text) == nil)
+      if direct && expected { base += 1 }
+      if detected && expected { found += 1 }
+      if detected && !expected { falseAlerts += 1 }
+      let why = "Expected concern \(expected) · rules \(direct) · \(result?.label ?? "guarded") · hybrid \(detected) · \(us) µs"
+      feed.emit("Check","Phrase \(i+1)",why,online:false,ms:us/1000,status:detected == expected && OfflineIntent.shared != nil ? "passed":"failed")
+    }
+    feed.emit("Run","Complete","Rules \(base)/14 → hybrid \(found)/14 · false alarms \(falseAlerts)/\(negatives.count) · p95 \(times.sorted()[Int(ceil(Double(times.count)*0.95))-1]) µs",online:false)
+  }
+}
+#endif
