@@ -1,9 +1,9 @@
 import AVFoundation
 import SwiftUI
 
-private let ink = Color(red: 0.035, green: 0.054, blue: 0.086)
-private let ice = Color(red: 0.41, green: 0.96, blue: 0.84)
-private let lilac = Color(red: 0.77, green: 0.72, blue: 1)
+private let ink = Color.graphite
+private let ice = Color.lime
+private let lilac = Color.gold
 private struct Signal: View {
   var active: Bool
   @Environment(\.accessibilityReduceMotion) var reduce
@@ -38,23 +38,54 @@ struct Talk: View {
   @ObservedObject var a: Assistant
   @ObservedObject var v: Voice
   @Binding var camera: Bool
+  @Binding var tab: Int
+  @State var promptSet = false
+  var greeting: String {
+    let h = Calendar.current.component(.hour, from: Date())
+    return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
+  }
+  func speak() {
+    typing = false
+    Task {
+      if v.listening {
+        v.stop()
+      } else {
+        await v.start(a.locale, update: { a.draft = $0 }, fail: { a.error = $0 })
+      }
+    }
+  }
   @FocusState var typing: Bool
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 10) {
-        Image(systemName: "waveform").font(.title2.bold()).foregroundStyle(ice)
-        Text("Sidekick").font(.title2.bold()).tracking(-0.8)
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(greeting).font(.studio(13, false)).foregroundStyle(Color.muted)
+          Text("Sidekick").font(.studio(29)).tracking(-1)
+        }
         Spacer()
-        Circle().fill(a.connected ? ice : .orange).frame(width: 7, height: 7)
-        Text(a.simulate ? "Offline demo" : a.connected ? "Online" : "Offline")
-        Text("₹0").monospacedDigit().padding(.horizontal, 10).padding(.vertical, 6).background(
-          .white.opacity(0.09), in: Capsule())
-      }.font(.caption.weight(.medium)).padding(.horizontal, 20).padding(.vertical, 14)
-      Divider()
+        Button {
+          tab = 2
+        } label: {
+          HStack(spacing: 6) {
+            Circle().fill(a.connected ? Color.lime : .gold).frame(width: 7, height: 7)
+            Text(a.simulate ? "Demo" : a.connected ? "Online" : "Offline")
+            Divider().frame(height: 14)
+            Text("₹0")
+          }.font(.studio(12)).padding(11).background(Color.panel, in: Capsule())
+        }
+        Button {
+          a.db.speak.toggle()
+          if !a.db.speak { v.speaker.stopSpeaking(at: .immediate) }
+        } label: {
+          Image(systemName: a.db.speak ? "speaker.wave.2" : "speaker.slash").frame(
+            width: 44, height: 44
+          ).background(Color.panel, in: Circle())
+        }.accessibilityLabel(a.db.speak ? "Mute replies" : "Speak replies")
+      }.buttonStyle(Tactile()).padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
       ScrollViewReader { proxy in
         ScrollView {
           VStack(spacing: 20) {
-            if a.turns.isEmpty && !a.busy { welcome }
+            if a.turns.isEmpty && !a.busy && !typing { welcome }
             ForEach(a.turns) { t in
               if !t.input.isEmpty { question(t.input) }
               VStack(alignment: .leading, spacing: 8) {
@@ -82,12 +113,7 @@ struct Talk: View {
       } else {
         composer
       }
-    }.foregroundStyle(.white).background(
-      RadialGradient(
-        colors: [Color(red: 0.06, green: 0.17, blue: 0.21), ink], center: .topLeading,
-        startRadius: 0, endRadius: 490
-      ).ignoresSafeArea()
-    ).preferredColorScheme(.dark)
+    }.sensoryFeedback(.selection, trigger: v.listening).animation(.snappy, value: v.listening)
   }
   func question(_ s: String) -> some View {
     Text(s).padding(.vertical, 12).padding(.horizontal, 16).background(
@@ -97,35 +123,79 @@ struct Talk: View {
     ).padding(.leading, 48).padding(.trailing, 18)
   }
   var welcome: some View {
-    VStack(spacing: 12) {
-      Signal(active: v.listening).frame(height: 165)
-      Text(v.listening ? "I’m listening." : "No signal?\nStill here.").font(
-        .system(size: 40, weight: .bold, design: .rounded)
-      ).tracking(-1.4).multilineTextAlignment(.center)
-      Label("On device by default", systemImage: "lock.fill").font(.subheadline).foregroundStyle(
-        ice)
-      VStack(spacing: 0) {
-        suggestion("bookmark", "Remember a detail", "Remember that Priya works at Razorpay")
-        Divider().padding(.leading, 48)
-        suggestion("cloud.sun", "Check live weather", "What’s the weather in Delhi?")
-        Divider().padding(.leading, 48)
-        suggestion("location", "Try a check-in", "I landed safely")
-      }.padding(.horizontal, 15).background(
-        .white.opacity(0.055), in: RoundedRectangle(cornerRadius: 24)
-      ).padding(.horizontal, 20).padding(.top, 14)
-    }
+    VStack(alignment: .leading, spacing: 18) {
+      Button {
+        speak()
+      } label: {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Label(
+              v.listening ? "Listening" : "On device",
+              systemImage: v.listening ? "waveform" : "lock.fill"
+            ).font(.studio(12)).padding(.horizontal, 11).padding(.vertical, 7).background(
+              .black.opacity(0.09), in: Capsule())
+            Spacer()
+            Text(a.db.language).font(.studio(13))
+          }
+          Frames(live: v.listening).frame(height: 126).frame(maxWidth: .infinity)
+          HStack {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(v.listening ? "Listening…" : "Talk to Sidekick").font(.studio(26)).tracking(-0.8)
+                .minimumScaleFactor(0.72).lineLimit(1)
+              Text(v.listening ? "Tap to finish your draft" : "Tap to speak, even offline").font(
+                .studio(14, false))
+            }
+            Spacer()
+            Image(systemName: v.listening ? "stop.fill" : "waveform").font(.title2.bold())
+              .foregroundStyle(Color.lime).frame(width: 53, height: 53).background(
+                ink, in: Circle()
+              ).symbolEffect(.variableColor, isActive: v.listening)
+          }
+        }.padding(19).foregroundStyle(ink).background(
+          LinearGradient(
+            colors: [Color(rgb: 0xD5FF84), .lime, Color(rgb: 0xADE852)], startPoint: .topLeading,
+            endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 28))
+      }.buttonStyle(Tactile())
+      HStack {
+        Text("Try asking").font(.studio(20))
+        Spacer()
+        Button {
+          withAnimation { promptSet.toggle() }
+        } label: {
+          Label("Shuffle", systemImage: "shuffle").font(.studio(13)).foregroundStyle(Color.lime)
+            .frame(minHeight: 36)
+        }
+      }
+      HStack(spacing: 12) {
+        if promptSet {
+          suggestion(
+            "plus.forwardslash.minus", "Quick math", "What is 17 plus 25?", Color(rgb: 0xF49AC2))
+          suggestion("clock", "Time", "What time is it?", Color.lime)
+        } else {
+          suggestion(
+            "bookmark", "Memory", "Remember that Priya works at Razorpay", Color(rgb: 0x91B7FF))
+          suggestion("cloud.sun", "Live weather", "What’s the weather in Delhi?", Color.gold)
+        }
+      }.transition(.opacity).id(promptSet)
+    }.padding(.horizontal, 20)
   }
-  func suggestion(_ icon: String, _ title: String, _ line: String) -> some View {
+  func suggestion(_ icon: String, _ title: String, _ line: String, _ color: Color) -> some View {
     Button {
       a.draft = line
+      typing = true
     } label: {
-      HStack(spacing: 14) {
-        Image(systemName: icon).frame(width: 26).foregroundStyle(ice)
-        Text(title)
-        Spacer()
-        Image(systemName: "arrow.up.left").foregroundStyle(.secondary)
-      }.font(.subheadline.weight(.medium)).frame(height: 54).contentShape(Rectangle())
-    }.buttonStyle(.plain)
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          Image(systemName: icon).foregroundStyle(color)
+          Spacer()
+          Image(systemName: "arrow.up.right").foregroundStyle(Color.muted).font(.caption)
+        }
+        Text(title).font(.studio(15))
+        Text(line).font(.studio(13, false)).foregroundStyle(Color.muted).multilineTextAlignment(
+          .leading
+        ).lineLimit(3, reservesSpace: true)
+      }.card()
+    }.buttonStyle(Tactile())
   }
   func approval(_ city: City) -> some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -156,7 +226,7 @@ struct Talk: View {
       }.font(.subheadline.bold()).buttonStyle(.plain)
     }.padding(18).background(
       LinearGradient(
-        colors: [Color(red: 0.16, green: 0.15, blue: 0.27), ink], startPoint: .topLeading,
+        colors: [Color(rgb: 0x362D20), ink], startPoint: .topLeading,
         endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 26)
     ).overlay(RoundedRectangle(cornerRadius: 26).stroke(lilac.opacity(0.35))).padding(16)
   }
@@ -164,20 +234,20 @@ struct Talk: View {
     VStack(spacing: 8) {
       if v.listening && !a.turns.isEmpty { Signal(active: true).frame(height: 46) }
       HStack(spacing: 8) {
-        Button {
-          Task {
-            v.stop()
-            guard UIImagePickerController.isSourceTypeAvailable(.camera),
-              await AVCaptureDevice.requestAccess(for: .video)
-            else {
-              a.error = "Camera unavailable. Check Settings or use a physical phone."
-              return
+        Menu {
+          ForEach(Capture.allCases) { kind in
+            Button {
+              v.stop()
+              typing = false
+              Task { await a.album.open(kind) }
+            } label: {
+              Label(kind.rawValue, systemImage: kind.icon)
             }
-            camera = true
           }
+          Toggle("Add location to parking & places", isOn: $a.addLocation)
         } label: {
           Image(systemName: "camera").frame(width: 44, height: 44)
-        }.accessibilityLabel("Read a sign")
+        }.accessibilityLabel("Camera actions")
         TextField(v.listening ? "Listening…" : "Ask Sidekick", text: $a.draft, axis: .vertical)
           .focused($typing).lineLimit(1...4).autocorrectionDisabled().tint(ice)
         if !a.draft.isEmpty && !v.listening {

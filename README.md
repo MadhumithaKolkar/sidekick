@@ -5,10 +5,18 @@ A voice companion for the gaps in coverage. Picture a commuter going underground
 
 ## Run on iPhone
 
-1. Open Sidekick.xcodeproj in Xcode. The native SwiftUI target requires iOS 26 or later. No package install, server or API key is required.
+1. On a fresh clone, run `bash setup.sh` from the repository root before opening Sidekick.xcodeproj in Xcode. The script verifies checksums for [llama.cpp b6500](https://github.com/ggml-org/llama.cpp/releases/tag/b6500) and the [Qwen2.5 0.5B Instruct Q4_K_M GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF). It uses the pinned local Hugging Face cache if present. Reserve space for the 469 MiB model plus frameworks and Xcode builds. The iOS 26+ app bundles these resources. No server, Apple Intelligence or API key is required at runtime.
 2. Select the Sidekick target, then Signing & Capabilities and your development team. Choose a unique bundle ID if needed. Connect your iPhone, select it as the destination and press Run. Enable Developer Mode if iOS prompts you.
 3. In Settings within Sidekick, choose a language. Tap the microphone and allow speech and microphone permissions. Tap stop, review the draft and tap the arrow. Try this in airplane mode before presenting. If offline recognition is unavailable for that locale, type instead. Hinglish uses hi-IN and accuracy depends on installed language support. The assistant uses system speech synthesis.
-4. Tap the camera to photograph printed text. Use a clear English sign first. No photo library access is needed. Test on hardware. The simulator has no camera.
+4. Tap the camera and choose Read a sign to photograph printed text. Use a clear English sign first. No photo library access is needed. Test on hardware. The simulator has no camera.
+
+## Local camera memories
+
+Use the camera menu or send “Remember where I parked”, “Remember this spot” or “Take a safety photo”. Finish with the system shutter and review the photo. The camera never starts saving automatically. Parking and place photos can include one optional location fix if enabled before capture. A fix can fail or be inaccurate, especially underground. Photos still save without it.
+
+- Ask “Where did I park?” or “Show my last place” to see the newest matching photo. Check distance compares the saved point to a new position on the phone. This is straight-line distance, without navigation or a map.
+- Memory → Photo memories lists places. Tap Safety to view separate safety records. Safety photos omit coordinates. No identity lookup, background capture, automatic sending or tracking. Anyone with the unlocked app can access them. This is not an emergency service.
+- Photos are re-rendered locally and stored with timestamps under Application Support/Snapshots, excluded from backup. Open an item to delete both files. Clearing chat leaves these memories intact.
 
 ## A 15-turn stage demo
 
@@ -38,8 +46,8 @@ Settings also provides a simulated outage. Identify it as such if using it. For 
 
 - The transcript, last referenced note and weather city are session state. Explicit memory phrases, selected fact patterns, PINs, preferences, ticket history and route timings persist in a versioned JSON file with iOS complete file protection and backup exclusion. Clearing the chat resets the log and context. Deleting a note does not erase earlier chat bubbles.
 - PIN recall is a demo of routing, not a secure vault. No identity check. Anyone with the unlocked app can request the PIN. Use sample digits only. Ordinary notes and unrecognized input can appear in clear text. Avoid third-party keyboards and system dictation for privacy demos.
-- The rule engine handles supported intents offline. Retrieval ranks word overlap and may miss paraphrases. General chat can use Apple's on-device Foundation Models when available. Without it the app offers examples. No cloud LLM. Some responses are English only. Reminders are notes without scheduled alerts.
-- Weather uses fixed city coordinates for Delhi, Mumbai, Bengaluru, Pune, Hyderabad and Chennai. Bengaluru is the initial default. Only this lookup uses an external API. The provider receives normal connection metadata including IP. Failed requests require a fresh question. Weather data by [Open-Meteo](https://open-meteo.com/). ₹0 assumes free noncommercial access. No token billing or metered spend calculation.
+- The rule engine handles supported intents offline. Personal recall requires matching terms or known aliases and can miss paraphrases. Local Qwen handles general chat with two prior general-chat exchanges. It can make mistakes, especially in mixed languages. Generated answers cannot execute tools. No cloud LLM. Some responses are English only. Reminders are notes without scheduled alerts.
+- Weather uses fixed city coordinates for Delhi, Mumbai, Bengaluru, Pune, Hyderabad and Chennai. Bengaluru is the initial default. Only this lookup uses an external API. The provider receives normal connection metadata including IP. Failed requests require a fresh question. Weather data by [Open-Meteo](https://open-meteo.com/en/pricing). ₹0 assumes free noncommercial access. No token billing or metered spend calculation.
 - Vision OCR output goes straight to a quoted transcript bubble. No QR execution or visual instruction following. No glasses integration yet.
 
 ## Verification
@@ -48,15 +56,15 @@ Run from this folder on a Mac with Xcode installed.
 
     swiftc Engine.swift Tests/main.swift -o /tmp/sidekick-checks && /tmp/sidekick-checks
 
-For the integration run add --rehearse as a launch argument in the simulator scheme only. This runs the assistant separately with a rehearsal.json file and writes result.txt in the simulator app's Application Support folder. Remove the argument afterward. A failed weather request is logged as failed, so inspect the route as well as the result.
+For the integration run add --rehearse as a launch argument in the simulator scheme only. This runs the assistant separately with a rehearsal.json file and writes acceptance-v2.txt and result.txt in the simulator app's Application Support folder. Remove the argument afterward. A failed weather request is logged as failed, so inspect the route as well as the result.
 
-Observed on the iPhone 17 Pro simulator running iOS 26.5, with typed inputs and injected camera text. All 15 turns completed, one Open-Meteo Delhi request succeeded in 917 ms, 13 local text routes took 0–4 ms each, and one camera text event was isolated. Timings exclude speech, rendering and disk writes. OCR timing was not measured. Simulated offline mode and repeated reconnection were exercised. Physical speech, real airplane mode, camera accuracy and Apple model availability remain device checks.
+The iPhone 17 Pro simulator rehearsal used text, injected sign text and simulated network loss. The 15-turn segment had one successful live weather call (811 ms), 13 on-device text turns and one sign event. The separate generated photo test verified save, reload, coordinate retention and deletion. No actual camera, GPS, speech quality or airplane-mode measurement is implied. The three warm Qwen smoke tests took 1.3–1.6 seconds to complete. A cold probe took 13.6 seconds before launch warm-up was added. Model output quality varies substantially, especially Hindi and Hinglish.
 
-Before wider use, prioritize authenticated secret storage, broader multilingual intent evaluation on real audio, and a consent-based delivery service with verified acknowledgments.
+Activity → Inspect turn traces shows routing, processing time and the speech synthesizer start event when available. This is time from Send rather than acoustic end-of-speech. Flag for review saves route, timestamp, ID and processing duration in an app-local review file without utterance content. Additional trace fields are in memory only. The harness runs extra checks outside the 15-turn segment.
 
 ## Showing routing to judges
 
-Every reply in Talk includes the route and its reason. Weather is the only external skill. Before any request, a card names the provider, data and purpose. Stay local skips the call. Call once authorizes that lookup only. Activity measures the request after the selection, excluding time spent deciding. No automatic escalation to a cloud reasoning model is configured.
+Every reply in Talk includes the route and its reason. Weather is the only external skill. By default, before any request, a card names the provider, data and purpose. Stay local skips the call. Call once authorizes that lookup only. Activity measures the request after the selection, excluding time spent deciding. Settings → Automatic live weather skips the confirmation for this session and shows a visual decision before the lookup. No automatic escalation to a cloud reasoning model is configured.
 
 For a live example, launch with the simulator argument --show-routing. This submits two local questions followed by a weather question and waits for your choice. The separate --rehearse test exercises both skipping and accepting the request.
 

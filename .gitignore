@@ -9,3 +9,5 @@ build/
 *.xcuserdatad
 *.xcarchive
 build.log
+Vendor/
+*.gguf

@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p Vendor build/vendor
+zip=build/vendor/llama-b6500-xcframework.zip
+if [ ! -d Vendor/llama.xcframework ]; then
+ [ -f "$zip" ] || curl -fL --retry 3 https://github.com/ggml-org/llama.cpp/releases/download/b6500/llama-b6500-xcframework.zip -o "$zip"
+ echo "00e8636fdb02a2cbfec5612d8835b1cc33a1a23242195db331933ce7d4514975  $zip" | shasum -a 256 -c -
+ unzip -qo "$zip" -d build/vendor
+ cp -R build/vendor/build-apple/llama.xcframework Vendor/
+fi
+model=qwen2.5-0.5b-instruct-q4_k_m.gguf
+revision=9217f5db79a29953eb74d5343926648285ec7e67
+cached="$HOME/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct-GGUF/snapshots/$revision/$model"
+if [ ! -f Vendor/sidekick.gguf ]; then
+ if [ -f "$cached" ]; then cp -L "$cached" Vendor/sidekick.gguf
+ else curl -fL --retry 3 "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/$model" -o Vendor/sidekick.gguf; fi
+fi
+echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  Vendor/sidekick.gguf" | shasum -a 256 -c -
