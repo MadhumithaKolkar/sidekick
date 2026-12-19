@@ -7,6 +7,7 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 ---
 
 ### Codex · Offline intent, judge checks and SOS
+- Dashboard /#intent compares actual completed Offline intent runs, with per-phrase filters, p95 and model inventory. Keep the diagnostic format in Eval.swift and Dashboard/app.js in sync.
 - OfflineIntent.swift loads IntentModel.json (59,647 bytes, 122 synthetic training phrases). Rebuild with Dashboard/train_intent.py and NumPy. Only suggest local safety checks on inferred concern. Keep privacy and actions gated separately. This model reads text, not vocal emotion.
 - Debug --rubric-check on iPhone Air. Safety cue detection improved from 4/14 to 14/14 with 0/20 false alarms and a 195 µs classifier p95. Regression fixtures influenced tuning. Collect independent noisy real speech before making accuracy claims.
 - Claude’s 55 golden routes are wired into Eval.swift. Dashboard → Judge checks links traces, including guard failures and proposed cloud approvals. Dry runs do not establish live cost or delivery.

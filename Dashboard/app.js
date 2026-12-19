@@ -36,7 +36,11 @@ function show(){
  return '<button data-step="'+t.step+'" class="'+(selected===t.step?'chosen':'')+'" title="'+esc(t.action)+' · '+latency(t.ms)+'"><b style="height:'+(9+35*Math.sqrt((t.ms||0)/max))+'px;background:var(--'+color+')"></b>'+(t.kind==='Map'?'Map':turns(r).indexOf(t)+1)+'</button>'
  }).join('')+'</div><div class="sub">'+(timeline.length?'Select a bar to inspect its event. Height scales with the square root of processing time.':'Start a conversation in Sidekick to see the first turn.')+'</div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',b.dataset.tab===view));
- if(view==='evidence'){
+ if(view==='intent'){
+  if(name(r)!=='Offline intent'||!done){
+   $('pane').innerHTML='<div class="empty">No completed intent suite yet. Launch Sidekick with --rubric-check.</div>';
+  } else intentPanel(r);
+ }else if(view==='evidence'){
  const specs=[
  ['P1 · Safety workflow','Panic and handoff','Interruption, grounding, landmark and test draft. Check the separate Messages result.'],
  ['P1 · Camera','Physical rear camera','Real capture and local reload on a staged target.'],
@@ -75,13 +79,14 @@ function show(){
  $('base').onchange=e=>{base=e.target.value;show()};
  }
 }
-function select(run){active=run;selected=base=null;filter='All';view=turns(current()).length===0&&checks(current()).length?'checks':'trace';show()}
+function select(run){active=run;selected=base=null;filter='All';intentFilter='all';view=name(current())==='Offline intent'&&current().some(t=>t.action==='Complete')?'intent':turns(current()).length===0&&checks(current()).length?'checks':'trace';show()}
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
  if(d.inspect){follow=false;active=d.inspect;view='checks';base=selected=null;show();return}
  if(d.id){follow=false;select(d.id)}
- if(d.tab){view=d.tab;show()}
+ if(d.intent){intentFilter=d.intent;show();return}
+ if(d.tab){if(d.tab==='intent')pickIntent();else view=d.tab;show()}
  if(d.filter){filter=d.filter;selected=null;show()}
  if(d.step){selected=Number(d.step);filter='All';view='trace';show();$('step'+selected)?.scrollIntoView({block:'center',behavior:'smooth'})}
 };
@@ -107,10 +112,50 @@ async function poll(){
    active=(runs.find(t=>checks(t).length)||runs[0])?.[0].run;
    if(current() && checks(current()).length && !turns(current()).length) view='checks';
  }
+ if(openIntent&&runs.length){pickIntent();openIntent=false}
  if(!runs.length){$('title').textContent='Launch Sidekick';$('notice').textContent='Waiting for the simulator to produce events.'}
  else show()
  }
  }catch{$('connection').textContent='Local reader disconnected';prev=''}
  setTimeout(poll,350)
 }
+let intentFilter='all', openIntent=globalThis.location?.hash==='#intent';
+function pickIntent(){
+ const done=r=>r&&name(r)==='Offline intent'&&r.some(t=>t.action==='Complete');
+ const target=done(current())?current():runs.find(done);
+ if(target)active=id(target);
+ follow=false;view='intent';intentFilter='all';
+}
 poll();
+
+// Parse only the fixed diagnostic fields emitted by Eval.swift intentTests.
+function intentPanel(run){
+ const rows=checks(run).map(t=>{
+  const m=/^Expected concern (true|false) · rules (true|false) · (\w+) · hybrid (true|false) · (\d+) µs$/.exec(t.reason);
+  return m&&{id:t.action,expected:m[1]==='true',rules:m[2]==='true',label:m[3],hybrid:m[4]==='true',us:Number(m[5]),status:t.status};
+ });
+ if(!rows.length||rows.some(x=>!x)){
+  $('pane').innerHTML='<div class="empty">This run lacks per-phrase intent details. Run --rubric-check with the latest Debug build.</div>';
+  return;
+ }
+ const positives=rows.filter(x=>x.expected),controls=rows.filter(x=>!x.expected);
+ const caught=k=>positives.filter(x=>x[k]).length;
+ const alarms=k=>controls.filter(x=>x[k]).length;
+ const times=rows.map(x=>x.us).sort((a,b)=>a-b);
+ const ratio=(n,total)=>total?n+' / '+total:'—';
+ $('metrics').innerHTML=metric('Safety cues caught',ratio(caught('hybrid'),positives.length),'Rules + classifier')+
+ metric('False alarms',ratio(alarms('hybrid'),controls.length),'Neutral phrases')+
+ metric('Classifier p95',times[Math.ceil(times.length*.95)-1]+' µs','Text only · excludes speech')+
+ metric('Checks passed',ratio(passes(run),rows.length),'Synthetic regression suite');
+ const bar=(label,key)=>'<div class="intentBar"><b>'+label+'</b><div><span style="width:'+100*caught(key)/Math.max(1,positives.length)+'%"></span></div><strong>'+ratio(caught(key),positives.length)+'</strong></div>';
+ $('timeline').innerHTML='<div class="line"><h2>Safety cues detected</h2>'+pill('On device · English, Hindi & Hinglish','good')+'</div>'+
+ bar('Rules alone','rules')+bar('Rules + classifier','hybrid')+
+ '<div class="sub">False alarms with rules alone '+ratio(alarms('rules'),controls.length)+' · With classifier '+ratio(alarms('hybrid'),controls.length)+'. These phrases informed tuning. Results measure text routing, not emotion in the voice.</div>';
+ const filters={all:['All phrases',()=>true],gains:['Extra catches',x=>x.expected&&!x.rules&&x.hybrid],miss:['Missed cues',x=>x.expected&&!x.hybrid],false:['False alarms',x=>!x.expected&&x.hybrid]};
+ const decision=v=>v?'Check in':'No check';
+ const visible=rows.filter(filters[intentFilter][1]);
+ $('pane').innerHTML='<div class="line"><h2>Phrase decisions</h2><div class="filter">'+Object.entries(filters).map(([key,[title,test]])=>'<button data-intent="'+key+'" class="'+(key===intentFilter?'selected':'')+'">'+title+' · '+rows.filter(test).length+'</button>').join('')+'</div></div>'+
+ '<p class="sub">A predicted threat or distress can prompt a local question. It cannot authorize a photo, cloud call or SOS. Phrase IDs refer to the synthetic cases in Eval.swift.</p>'+
+ table(['Case','Expected','Rules','Classifier','Combined','Time','Result'],visible.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+decision(x.expected)+'</td><td>'+decision(x.rules)+'</td><td>'+esc(x.label)+'</td><td>'+decision(x.hybrid)+'</td><td>'+x.us+' µs</td><td>'+status(x.status)+'</td></tr>'))+
+ '<details><summary>What runs on the phone?</summary>'+table(['Task','Local component'],[['Intent','Multilingual ridge classifier · 59.6 KB · 122 training phrases'],['Speech recognition','Whisper Small multilingual'],['Conversation','Qwen 2.5 0.5B Instruct · Q4_K_M'],['Voice','Bundled Kokoro safety prompts and iOS speech synthesis'],['Camera text','Apple Vision OCR'],['Actions','Separate permission and privacy checks']].map(([task,model])=>'<tr><td>'+task+'</td><td>'+model+'</td></tr>'))+'</details>';
+}
