@@ -65,6 +65,18 @@ import Vision
     } catch { stop() }
   }
   var finishCapture: (() -> Void)?
+  private let stream = MicrophoneStream()
+  private var installed = false
+  var inputStalled:Bool { installed && listening && (!engine.isRunning || stream.stalled) }
+  func resetInput() {
+    stream.select(nil)
+    if installed {
+      engine.stop()
+      engine.inputNode.removeTap(onBus:0)
+      installed = false
+    }
+  }
+  @Published var hearingSpeech = false
   var continuous = false
   var waitingForWake = false
   var voiceDraft: String?
@@ -73,15 +85,26 @@ import Vision
   func beginWhisper(
     _ locale: String, update: @escaping (String) -> Void, fail: @escaping (String) -> Void
   ) throws {
-    let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
-    try session.setActive(true)
-    let node = engine.inputNode
-    let format = node.outputFormat(forBus: 0)
-    guard format.channelCount > 0, format.sampleRate > 0 else {
-      throw CocoaError(.featureUnsupported)
+    if installed && !engine.isRunning { resetInput() }
+    if !installed {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.playAndRecord, mode:.default, options:[.allowBluetoothHFP,.allowBluetoothA2DP,.defaultToSpeaker])
+      try session.setActive(true)
+      let node = engine.inputNode
+      let format = node.outputFormat(forBus:0)
+      guard format.channelCount > 0, format.sampleRate > 0 else { throw CocoaError(.featureUnsupported) }
+      node.installTap(onBus:0,bufferSize:1024,format:format) { [weak self, stream] buffer,_ in
+        stream.push(buffer) { [weak self] source in
+          DispatchQueue.main.async {
+            guard let self, self.window === source else { return }
+            self.finish()
+          }
+        }
+      }
+      installed = true
+      do { try engine.start() } catch { resetInput(); throw error }
     }
-    let audio = AudioWindow()
+    let audio = AudioWindow(neural:true,interrupting:speaking)
     let waiting = waitingForWake
     bindSpeechStart(audio)
     let id = token
@@ -106,20 +129,17 @@ import Vision
         update(result)
       }
     }
-    node.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-      if audio.append(buffer) {
-        DispatchQueue.main.async { if self?.token == id { self?.finish() } }
-      }
-    }
     listening = true
-    try engine.start()
+    stream.select(audio)
   }
   func bindSpeechStart(_ audio: AudioWindow) {
     window = audio
     let current = token
     audio.speechBegan = { [weak self] in
       Task { @MainActor in
-        guard let self, self.token == current, self.listening, self.speaking else { return }
+        guard let self, self.token == current, self.listening else { return }
+        self.hearingSpeech = true
+        guard self.speaking else { return }
         self.hush()
         self.interrupted?()
         self.method = "Listening · interrupted"
@@ -146,7 +166,11 @@ import Vision
     window = nil
     finishCapture = nil
     decoding = false
-    if listening {
+    hearingSpeech = false
+    stream.select(nil)
+    if installed {
+      if !continuous { resetInput() }
+    } else if listening {
       engine.stop()
       engine.inputNode.removeTap(onBus: 0)
     }
@@ -223,7 +247,7 @@ import Vision
   }
   func say(_ text: String, _ locale: String) {
     hush()
-    if !listening {
+    if !listening && !installed {
       let session = AVAudioSession.sharedInstance()
       try? session.setCategory(.playAndRecord,mode:.default,options:[.allowBluetoothHFP,.allowBluetoothA2DP,.defaultToSpeaker])
       try? session.setActive(true)

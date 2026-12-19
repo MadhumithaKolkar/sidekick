@@ -91,6 +91,16 @@ final class AudioWindow: @unchecked Sendable {
   private var offset = 0.0
   private var finished = false
   private var onset = 0
+  private var detector: UnsafeMutableRawPointer?
+  let interrupting: Bool
+  var neural: Bool { detector != nil }
+  init(neural: Bool = false, interrupting: Bool = false) {
+    self.interrupting = interrupting
+    if neural, let path = Bundle.main.path(forResource:"ggml-silero-v6.2.0",ofType:"bin") {
+      detector = path.withCString { sk_vad_init($0) }
+    }
+  }
+  deinit { if let detector { sk_vad_free(detector) } }
   var speechBegan: (@Sendable () -> Void)?
   func append(_ buffer: AVAudioPCMBuffer) -> Bool {
     guard let raw = buffer.floatChannelData?[0], buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return false }
@@ -103,12 +113,20 @@ final class AudioWindow: @unchecked Sendable {
       offset += step
       samples.append(v)
       power += Double(v * v)
-      if samples.count.isMultiple(of:320) {
+      if samples.count.isMultiple(of:neural ? 512 : 320) {
         let active = gate.started
-        let end = gate.accept(sqrt(power/320))
+        let end:Bool
+        if let detector {
+          let probability = samples.withUnsafeBufferPointer { sk_vad_frame(detector,$0.baseAddress! + $0.count - 512) }
+          if probability < 0 { finished = true; return true }
+          end = gate.speech(probability,interrupting:interrupting)
+        } else { end = gate.accept(sqrt(power/320)) }
+        if !gate.started && samples.count >= 32000 {
+          samples.removeFirst(neural ? 23552 : 24000)
+        }
         power = 0
         if !active && gate.started {
-          onset = max(0,samples.count-6400)
+          onset = max(0,samples.count-(neural ? 8192 : 6400))
           speechBegan?()
         }
         if end { return true }
@@ -304,7 +322,7 @@ extension Assistant {
   func stressAudio(_ name: String) async throws -> String {
     let folder = URL.documentsDirectory.appending(path: "Stress")
     let file = try AVAudioFile(forReading: folder.appending(path: name + ".wav"))
-    let window = AudioWindow()
+    let window = AudioWindow(neural:true)
     guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1024)
     else { throw CocoaError(.fileReadUnknown) }
     while file.framePosition < file.length {
@@ -443,7 +461,7 @@ extension Assistant {
   func interruptionTests() async {
     guard isRehearsal else { return }
     feed.suite = "Interruption"
-    let window = AudioWindow()
+    let window = AudioWindow(neural:true,interrupting:true)
     var events = 0
     voice.interrupted = { events += 1 }
     defer {
@@ -463,6 +481,10 @@ extension Assistant {
       for _ in 0..<10 { _ = window.append(buffer) }
       try await Task.sleep(for:.milliseconds(40))
       check("Silence keeps speech playing",voice.speaking && events == 0)
+      for i in 0..<320 { buffer.floatChannelData![0][i] = i%2 == 0 ? 0.12 : -0.12 }
+      for _ in 0..<16 { _ = window.append(buffer) }
+      try await Task.sleep(for:.milliseconds(40))
+      check("Non-speech burst leaves reply intact",voice.speaking && events == 0)
       var frames = 0
       while frames < 16000 && events == 0 {
         try file.read(into:buffer,frameCount:320)
@@ -478,3 +500,65 @@ extension Assistant {
   }
 }
 #endif
+
+/// Keep inference and UI work off the input tap. A new window invalidates
+/// queued samples from the previous turn, including playback on speaker.
+final class MicrophoneStream: @unchecked Sendable {
+  private let lock = NSLock()
+  private let queue = DispatchQueue(label:"in.sidekick.speech",qos:.userInitiated)
+  private var target: AudioWindow?
+  private var pending = 0
+  // Access on the serial queue only. The low-pass filter prevents aliasing
+  // high-frequency room noise into Whisper's 16 kHz speech band.
+  private var converter: AVAudioConverter?
+  private weak var previous: AudioWindow?
+  private func mono(_ input:AVAudioPCMBuffer, for window:AudioWindow) -> AVAudioPCMBuffer? {
+    if input.format.sampleRate == 16000 && input.format.channelCount == 1 { return input }
+    if previous !== window || converter?.inputFormat != input.format {
+      guard let format = AVAudioFormat(standardFormatWithSampleRate:16000,channels:1) else { return nil }
+      converter = AVAudioConverter(from:input.format,to:format)
+      previous = window
+    }
+    guard let converter,
+      let output = AVAudioPCMBuffer(pcmFormat:converter.outputFormat,frameCapacity:AVAudioFrameCount(ceil(Double(input.frameLength)*16000/input.format.sampleRate))+64)
+      else { return nil }
+    var supplied = false
+    let status = converter.convert(to:output,error:nil) { _, flag in
+      if supplied { flag.pointee = .noDataNow; return nil }
+      supplied = true
+      flag.pointee = .haveData
+      return input
+    }
+    return status == .error ? nil : output
+  }
+  private var lastInput = ProcessInfo.processInfo.systemUptime
+  var stalled:Bool { lock.withLock { ProcessInfo.processInfo.systemUptime - lastInput > 3 } }
+  func select(_ window:AudioWindow?) {
+    lock.withLock {
+      target = window
+      lastInput = ProcessInfo.processInfo.systemUptime
+    }
+  }
+  func push(_ source:AVAudioPCMBuffer, ended:@escaping @Sendable (AudioWindow)->Void) {
+    guard let audio = lock.withLock({ () -> AudioWindow? in
+      lastInput = ProcessInfo.processInfo.systemUptime
+      guard let target, pending < 32 else { return nil }
+      pending += 1
+      return target
+    }) else { return }
+    guard let copy = AVAudioPCMBuffer(pcmFormat:source.format,frameCapacity:source.frameLength),
+          let input = source.floatChannelData, let dest = copy.floatChannelData else {
+      lock.withLock { pending -= 1 }
+      return
+    }
+    copy.frameLength = source.frameLength
+    for c in 0..<(source.format.isInterleaved ? 1 : Int(source.format.channelCount)) {
+      dest[c].update(from:input[c],count:Int(source.frameLength)*source.stride)
+    }
+    queue.async { [self] in
+      defer { lock.withLock { pending -= 1 } }
+      guard lock.withLock({ target === audio }), let mono = mono(copy,for:audio), audio.append(mono) else { return }
+      ended(audio)
+    }
+  }
+}

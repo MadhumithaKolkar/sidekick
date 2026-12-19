@@ -45,3 +45,15 @@ int sk_speech_language(void *context,const float *audio,int count) {
     float hindi = probs[whisper_lang_id("hi")] + probs[whisper_lang_id("ur")];
     return hindi > probs[whisper_lang_id("en")] ? 1 : 0;
 }
+
+void *sk_vad_init(const char *path) {
+    struct whisper_vad_context_params p = whisper_vad_default_context_params();
+    p.use_gpu = false;
+    p.n_threads = 1;
+    return whisper_vad_init_from_file_with_params(path, p);
+}
+float sk_vad_frame(void *ctx, const float *samples) {
+    if (!whisper_vad_detect_speech_no_reset(ctx, samples, 512) || whisper_vad_n_probs(ctx) != 1) return -1;
+    return whisper_vad_probs(ctx)[0];
+}
+void sk_vad_free(void *ctx) { whisper_vad_free(ctx); }

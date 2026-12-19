@@ -176,7 +176,7 @@ struct Turn: Identifiable {
     voice.onRecognition = { [weak self] method, elapsed in
       guard let self else { return }
       guard !self.wakeArmed else { return }
-      self.feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:self.connected,ms:TurnGate.quietMS)
+      self.feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:self.connected,ms:TurnGate.speechQuietMS)
       self.feed.emit(
         "Speech", method, "On-device decoding · No audio exported", online: self.connected,
         ms: elapsed)
@@ -609,6 +609,8 @@ struct Home: View {
         #if DEBUG
           if ProcessInfo.processInfo.arguments.contains("--live-check") {
             await Assistant(test:true).liveChecks()
+            await Assistant(test:true).interruptionTests()
+            await Assistant(test:true).stressTests()
             return
           }
           if ProcessInfo.processInfo.arguments.contains("--alert-check") {

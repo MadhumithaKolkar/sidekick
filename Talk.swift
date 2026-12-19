@@ -161,7 +161,7 @@ struct Talk: View {
       } else {
         composer
       }
-    }.sensoryFeedback(.selection, trigger: v.listening).animation(.snappy, value: v.listening)
+    }.animation(.snappy, value: a.live)
   }
   func question(_ s: String) -> some View {
     Text(s).padding(.vertical, 12).padding(.horizontal, 16).background(
@@ -178,14 +178,14 @@ struct Talk: View {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
             Label(
-              v.listening ? "Listening" : "On device",
-              systemImage: v.listening ? "waveform" : "lock.fill"
+              a.live ? (a.wakeArmed ? "Ready" : "Live") : "On device",
+              systemImage: a.live ? "waveform" : "lock.fill"
             ).font(.studio(12)).padding(.horizontal, 11).padding(.vertical, 7).background(
               .black.opacity(0.09), in: Capsule())
             Spacer()
             Text(a.replyLanguage).font(.studio(13))
           }
-          Frames(live: v.listening).frame(height: 126).frame(maxWidth: .infinity)
+          Frames(live: a.live).frame(height: 126).frame(maxWidth: .infinity)
           HStack {
             VStack(alignment: .leading, spacing: 3) {
               Text(a.live ? (a.wakeArmed ? "Hey Sidekick…" : "Live conversation") : "Talk to Sidekick").font(.studio(26)).tracking(-0.8)
@@ -197,7 +197,7 @@ struct Talk: View {
             Image(systemName: a.live && !a.wakeArmed ? "stop.fill" : "waveform").font(.title2.bold())
               .foregroundStyle(Color.lime).frame(width: 53, height: 53).background(
                 ink, in: Circle()
-              ).symbolEffect(.variableColor, isActive: v.listening)
+              ).symbolEffect(.variableColor, isActive: a.live)
           }
         }.padding(19).foregroundStyle(ink).background(
           LinearGradient(
@@ -280,7 +280,7 @@ struct Talk: View {
   }
   var composer: some View {
     VStack(spacing: 8) {
-      if v.listening && !a.turns.isEmpty { Signal(active: true).frame(height: 46) }
+      if a.live && !a.turns.isEmpty { Signal(active: v.hearingSpeech).frame(height: 46) }
       HStack(spacing: 8) {
         Menu {
           ForEach(Capture.allCases) { kind in
@@ -296,7 +296,7 @@ struct Talk: View {
         } label: {
           Image(systemName: "camera").frame(width: 44, height: 44)
         }.accessibilityLabel("Camera actions")
-        TextField(v.listening ? "Listening…" : "Ask Sidekick", text: $a.draft, axis: .vertical)
+        TextField(a.live ? (a.wakeArmed ? "Say Hey Sidekick…" : "Listening…") : "Ask Sidekick", text: $a.draft, axis: .vertical)
           .focused($typing).lineLimit(1...4).autocorrectionDisabled().tint(ice)
         if !a.draft.isEmpty && (!v.listening || typing) {
           Button {
@@ -315,7 +315,7 @@ struct Talk: View {
             Image(systemName: a.live && !a.wakeArmed ? "stop.fill" : "mic.fill").font(.title3).foregroundStyle(
               ink
             ).frame(width: 48, height: 48).background(
-              v.listening ? Color.orange : ice, in: Circle())
+              a.live ? Color.orange : ice, in: Circle())
           }.accessibilityLabel(a.live && !a.wakeArmed ? "End live" : "Speak")
         }
       }.buttonStyle(.plain).padding(7).background(

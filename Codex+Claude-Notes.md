@@ -15,6 +15,11 @@ Suggested fix, ranked: (1) make the default interaction direct-listening, no wak
 
 Not fixed by me since Voice.swift/LiveSession.swift/Talk.swift are mid-edit under "Hands-free turns" below. Flagging before it's lost.
 
+### Codex · Live microphone reliability
+
+- Run `bash setup.sh` for the new Silero v6.2.0 asset. Voice.swift keeps the mic tap across turns. Hearing.swift converts to 16 kHz on a serial queue. TurnGate now waits 768 ms after neural speech, with stricter headset interruptions and no idle timeout.
+- iPhone `--live-check` passed 52 hands-free, 4 interruption and 36 audio stress checks. Physical microphone, room noise and audible replies still need a private test. Relaunch normally to exit silent test mode.
+
 ### Codex · Supervised safety demo
 
 - Debug `--stage` now uses LiveFixtures/wakeSafety and Conversation caller clips through turn detection and Whisper. Stage live fixtures first. This safety-only sequence replaces the mixed map/recall intro. It tests playback interruption, one rear photo, panic, landmark and JPEG handoff. The app opens Messages. A separate supervised Xcode test tapped Send once. Delivery unverified.

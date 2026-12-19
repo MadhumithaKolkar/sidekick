@@ -3,6 +3,22 @@ import Foundation
 /// Runs on 20 ms mono frames at 16 kHz. No microphone data leaves the audio window.
 struct TurnGate {
   static let quietMS = 780
+  private var voicedFrames = 0
+  static let speechQuietMS = 768
+  // Silero produces one probability for each 32 ms of 16 kHz input.
+  mutating func speech(_ probability: Float, interrupting: Bool) -> Bool {
+    guard !ended else { return false }
+    if !started {
+      run = probability >= (interrupting ? 0.75 : 0.5) ? run + 1 : 0
+      started = run >= (interrupting ? 6 : 3)
+    } else {
+      voicedFrames += 1
+      quiet = probability < 0.32 ? quiet + 1 : 0
+      timedOut = voicedFrames >= 782
+      ended = quiet >= Self.speechQuietMS / 32 || timedOut
+    }
+    return ended
+  }
   private var floor = 0.002
   private var levels = [Double]()
   private var run = 0, quiet = 0, frames = 0
@@ -12,6 +28,7 @@ struct TurnGate {
   private(set) var timedOut = false
   mutating func accept(_ rms: Double) -> Bool {
     guard !ended else { return false }
+    if started { voicedFrames += 1 }
     frames += 1
     levels.append(rms)
     if levels.count > 100 { levels.removeFirst() }
@@ -30,7 +47,7 @@ struct TurnGate {
     } else {
       quiet = rms > threshold ? 0 : quiet + 1
     }
-    timedOut = frames >= 1250
+    timedOut = voicedFrames >= 1250
     ended = (started && quiet >= Self.quietMS/20) || timedOut
     return ended
   }

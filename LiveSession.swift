@@ -61,6 +61,11 @@ enum VoiceCommand {
       if safety && !self.safetyActive { await self.acceptSpeech("I feel unsafe") }
       if self.safetyActive { self.handsFreeSafety = true }
       while !Task.isCancelled && self.liveToken == id {
+        if self.voice.inputStalled {
+          self.voice.stop()
+          self.voice.resetInput()
+          self.feed.emit("Speech","Audio recovery","Input stream stopped",online:self.connected)
+        }
         let paused = self.busy || self.reviewSOS || self.showTrail || self.album.camera != nil ||
           self.album.selection != nil || self.showPin || UIApplication.shared.applicationState == .inactive
         if paused || self.voice.listening || self.voice.decoding || (self.voice.speaking && !Voice.privateOutput) {
@@ -69,7 +74,7 @@ enum VoiceCommand {
           continue
         }
         // Avoid picking up the end of the assistant's own reply on speaker.
-        if !Voice.privateOutput { try? await Task.sleep(for:.milliseconds(190)) }
+        if !Voice.privateOutput && !self.wakeArmed { try? await Task.sleep(for:.milliseconds(150)) }
         guard self.liveToken == id, !Task.isCancelled else { break }
         if self.busy || self.reviewSOS || self.showTrail || self.album.camera != nil || self.album.selection != nil || self.showPin || UIApplication.shared.applicationState == .inactive || (self.voice.speaking && !Voice.privateOutput) { continue }
         do {
@@ -148,7 +153,7 @@ struct LiveBar:View {
   var body:some View {
     HStack(spacing:10) {
       Image(systemName:v.decoding ? "cpu" : "waveform").foregroundStyle(Color.lime)
-      Text(v.decoding ? "Transcribing locally…" : a.liveStatus).font(.studio(13,false))
+      Text(a.wakeArmed ? "Say “Hey Sidekick”" : v.decoding ? "Transcribing locally…" : v.hearingSpeech ? "Hearing you…" : a.liveStatus).font(.studio(13,false))
       Spacer()
       Button(a.wakeArmed ? "Pause" : "End live"){
         if a.wakeArmed { a.autoWake = false; a.stopLive() }
@@ -167,6 +172,43 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
 
 #if DEBUG
 @MainActor extension Assistant {
+  // Exercise tap format conversion, buffer ownership, serial dispatch and
+  // window replacement without playing fixtures aloud or accessing the mic.
+  func streamChecks(_ check:(String,Bool)->Void) async {
+    let stream = MicrophoneStream()
+    for rate in [48000,24000,16000] {
+      do {
+        let url = URL.documentsDirectory.appending(path:"LiveFixtures/wakeOnly.wav")
+        let f = try AVAudioFile(forReading:url)
+        guard let raw = AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:AVAudioFrameCount(f.length)),
+          let format = AVAudioFormat(standardFormatWithSampleRate:Double(rate),channels:1),
+          let block = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:1024)
+          else { throw CocoaError(.fileReadUnknown) }
+        try f.read(into:raw)
+        let audio = AudioWindow(neural:true)
+        let result = AsyncStream<AudioWindow>.makeStream()
+        stream.select(audio)
+        block.frameLength = 1024
+        let count = (Int(raw.frameLength)+22000)*rate/16000
+        for i in stride(from:0,to:count,by:1024) {
+          for j in 0..<1024 {
+            let k = (i+j)*16000/rate
+            block.floatChannelData![0][j] = k < raw.frameLength ? raw.floatChannelData![0][k]*0.12 : 0
+          }
+          stream.push(block) { result.continuation.yield($0) }
+          try await Task.sleep(for:.milliseconds(14))
+        }
+        try await Task.sleep(for:.milliseconds(350))
+        stream.select(nil)
+        result.continuation.finish()
+        var ends = 0
+        for await frame in result.stream where frame === audio { ends += 1 }
+        check("Single stream endpoint at "+String(rate),ends == 1)
+        let heard = await OfflineSpeech.shared.decode(audio.finish(),locale:"auto",waiting:true)
+        check("Quiet wake at "+String(rate),heard.flatMap(VoiceCommand.wake) == "")
+      } catch { check("Stream fixture",false) }
+    }
+  }
   func liveChecks() async {
     guard isRehearsal else { return }
     feed.suite = "Hands-free voice"
@@ -178,6 +220,13 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
     func check(_ label:String,_ pass:Bool) {
       feed.emit("Check",label,"Offline rehearsal · no dispatch or hardware capture",online:false,status:pass ? "passed":"failed")
     }
+    var idle = TurnGate()
+    for _ in 0..<1600 { _ = idle.speech(0.001,interrupting:false) }
+    check("Standby survives 51 seconds",!idle.started && !idle.ended)
+    for _ in 0..<12 { _ = idle.speech(0.95,interrupting:false) }
+    for _ in 0..<23 { _ = idle.speech(0.02,interrupting:false) }
+    check("Neural gate holds 736 ms pause",idle.started && !idle.ended)
+    check("One endpoint after long standby",idle.speech(0,interrupting:false) && !idle.timedOut)
     var gate = TurnGate()
     for _ in 0..<30 { _ = gate.accept(0.004) }
     for _ in 0..<15 { _ = gate.accept(0.06) }
@@ -211,7 +260,8 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
       do {
         let f = try AVAudioFile(forReading:URL.documentsDirectory.appending(path:"LiveFixtures/"+name+".wav"))
         guard let b = AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:320) else { throw CocoaError(.fileReadUnknown) }
-        let audio = AudioWindow()
+        let audio = AudioWindow(neural:true)
+        check(name+" neural detector",audio.neural)
         var ended = false
         while f.framePosition < f.length && !ended {
           try f.read(into:b,frameCount:320)
@@ -226,7 +276,7 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
         let waiting = name.hasPrefix("wake") || name == "notWake"
         let text = await OfflineSpeech.shared.decode(samples,locale:"auto",waiting:waiting) ?? ""
         let elapsed = Int(Date().timeIntervalSince(start)*1000)
-        feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:false,ms:TurnGate.quietMS)
+        feed.emit("Timing","Endpoint","Adaptive VAD · trailing quiet window",online:false,ms:TurnGate.speechQuietMS)
         feed.emit("Speech","Whisper","Final utterance · synthetic audio",online:false,ms:elapsed)
         wakeArmed = waiting
         let oldCount = turns.count
@@ -262,6 +312,7 @@ final class ReminderAlerts:NSObject, UNUserNotificationCenterDelegate {
         }
       } catch { check(name+" fixture",false) }
     }
+    await streamChecks(check)
     check("No cloud turns",db.logs.allSatisfy { !$0.isCloud })
     feed.emit("Run","Complete","Microphone, playback, capture, notifications and dispatch excluded",online:false)
   }

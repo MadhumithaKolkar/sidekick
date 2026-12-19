@@ -26,3 +26,6 @@ if [ ! -d Vendor/whisper.xcframework ]; then
 fi
 [ -f Vendor/ggml-small-q5_1.bin ] || curl -fL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin -o Vendor/ggml-small-q5_1.bin
 echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  Vendor/ggml-small-q5_1.bin" | shasum -a 256 -c -
+vad=ggml-silero-v6.2.0.bin
+[ -f "Vendor/$vad" ] || curl -fL --retry 3 "https://huggingface.co/ggml-org/whisper-vad/resolve/main/$vad" -o "Vendor/$vad"
+echo "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987  Vendor/$vad" | shasum -a 256 -c -
