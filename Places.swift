@@ -19,6 +19,13 @@ enum Capture: String, Codable, Identifiable, CaseIterable {
   static func match(_ input: String) -> (Capture, Bool)? {
     let s = input.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ?!.।"))
     guard !Incident.sensitive(s) else { return nil }
+    if Incident.contains(" "+s+" ",[" don't "," don’t "," do not "," never "," मत "," mat "," without "," cancel "]) { return nil }
+    let words = s.replacingOccurrences(of:#"[\s,]+"#,with:" ",options:.regularExpression)
+    if words.range(of:#"^(?:(?:please|can you|could you|would you) )*(?:(?:remember|save|note|mark)(?: that)? )?(?:(?:my|the|our) (?:car|bike|vehicle|scooter|motorcycle) (?:is |was )?parked (?:right )?here|i(?: have|'ve)? parked (?:my |the )?(?:car|bike|vehicle|scooter) here|where (?:my|the) (?:car|bike|vehicle) is parked|meri (?:car|gaadi) yahan park hai)(?: please| yaad rakho)?$"#,options:.regularExpression) != nil {
+      return (.parking,true)
+    }
+    if words.range(of:#"^(?:where (?:is|was) (?:my|the) (?:car|bike|vehicle) parked|where did i (?:park|leave) (?:the|my) (?:car|bike|vehicle)|show (?:my |the )?(?:parking spot|parking photo))$"#,options:.regularExpression) != nil { return (.parking,false) }
+    if ["take a photo","take a picture","take a photo of this place","capture this place","save this landmark","remember this landmark","take a photo here","photo lo","फोटो लो"].contains(words) { return (.spot,true) }
     for (kind, phrases) in [(Capture.parking, ["remember that i parked here", "remember i parked here",
       "remember where i parked", "i parked here", "save my parking", "remember my parking",
       "gaadi yahan park ki hai", "मैंने यहाँ गाड़ी पार्क की है"]),

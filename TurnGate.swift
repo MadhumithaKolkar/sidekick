@@ -61,11 +61,11 @@ struct ForegroundGate {
   private var floor = 0.0
   private var measured = false
   private(set) var noisy = false
-  mutating func allows(power:Double, active:Bool) -> Bool {
+  mutating func allows(power:Double, active:Bool, singleVoice:Bool = false) -> Bool {
     recent.append(power)
     if recent.count > 16 { recent.removeFirst() }
     if !measured {
-      if recent.min()! < 0.0015 * 0.0015 {
+      if singleVoice || recent.min()! < 0.0015 * 0.0015 {
         measured = true
       } else if recent.count == 16 {
         floor = recent.reduce(0,+)/16

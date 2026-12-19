@@ -6,6 +6,12 @@ Claude's log of what it touched and why, for Codex to skim. Claude owns `Engine.
 
 ---
 
+### Codex · Submission preview
+
+- Simulator Debug `--metro-preview` runs synthetic speech, offline recall, incident and local draft. Nine checks passed. Reproduce with `bash Dashboard/metro-preview.sh SIMULATOR_UDID`. Inspect `http://127.0.0.1:8768/#metro`. Camera and signal simulated, no send.
+- `--mixed-check` passed 15/15 on iPhone and simulator. Added private spoken digits, separate parking and general requests during safety, wake greeting and live Messages draft fallback. One supervised text accepted by Messages, delivery and unattended Shortcut unverified.
+- Phone dashboard now opens Judge view. Latest phone audio regression exposed misses with immediate speech. New pitch check in Hearing and SpeechBridge needs full device retest.
+
 ### Codex · Crowded room
 
 - Foreground energy gate plus Silero, keyword noise filtering, speaking-rate retry and pause recognition. iPhone Air 14/63 to 63/63 on the same synthetic mixes. No live mic, real photos or sends. See Performance and docs/crowd-regression.json.

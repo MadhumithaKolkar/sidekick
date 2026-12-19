@@ -104,7 +104,7 @@ struct Library: View {
         }
       }
       PhotoShelf(album: a.album)
-      if a.db.pin != nil { Button("Forget sample PIN") { forget = true }.foregroundStyle(.red) }
+      if a.db.pin != nil { Button("Show saved PIN ••••") { a.showPin = true }; Button("Forget sample PIN") { forget = true }.foregroundStyle(.red) }
     }
   }
   var activity: some View {

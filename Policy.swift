@@ -238,6 +238,7 @@ struct SkillDecision {
       d.why = "Local only · quoted, declined or ambiguous"
       return d
     }
+    if let photo = Capture.match(input) { d.photo = photo; d.why = "Explicit local camera or album request"; return d }
     let ordinary = base == .chat || base == .recall
     let topic = Topic.detect(input)
     let concern = OfflineIntent.assess(input)
@@ -259,7 +260,7 @@ struct SkillDecision {
     }
     d.explicitNavigation = Incident.contains(s,["going on a hike","going on a trip","going hiking","plan a trek","offline map","show my map","save a checkpoint","save a waypoint","lost my way","i am lost","i'm lost","raasta bhool","रास्ता भूल","मैप","नक्शा"])
     if d.explicitNavigation { d.navigation = true; return d }
-    if let photo = Capture.match(input) { d.photo = photo; return d }
+
     if case .weather = base {
       if deny || (learned && tag != "weather") {
         d.why = deny ? "Local only requested" : "Live request uncertain · clarify locally"
@@ -271,6 +272,7 @@ struct SkillDecision {
       return d
     }
     guard ordinary, let model else { return d }
+    if base == .chat && ["explain ","how does ","why is ","why do ","what is the capital of "].contains(where:s.hasPrefix) { return d }
     switch tag {
     case "weather" where !deny:
       // Resolve only explicitly named, supported cities. New phrasings always need approval.
@@ -288,7 +290,7 @@ struct SkillDecision {
       }
     case "navigation": d.navigation = true
     case "time": d.intent = .time
-    case "listen": d.intent = .listen
+    case "listen" where Incident.contains(s,["just listen","only listen","hear me out","listen without replying","sirf suno","सिर्फ सुनो","बस सुनो"]): d.intent = .listen
     case "parking_recall" where !deny && Incident.contains(s,["park","car","vehicle","bike","gaadi","कार","गाड़ी"]): d.photo = (.parking,false)
     case "spot_recall" where !deny && Incident.contains(s,["place","spot","landmark","जगह"]): d.photo = (.spot,false)
     case "recall" where model.margin >= 0.22: d.intent = .recall

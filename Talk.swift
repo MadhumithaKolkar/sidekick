@@ -324,3 +324,219 @@ struct Talk: View {
     }.padding(.horizontal, 16).padding(.vertical, 10)
   }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+import CoreLocation
+
+// Synthetic sources, production voice decoding, policy and local incident store.
+// No microphone, GPS, network services, Photos access or dispatch in this view.
+struct MetroPreview: View {
+  @State private var a = Assistant(test:true)
+  @State private var index = -1
+  @State private var caller = ""
+  @State private var answer = ""
+  @State private var evidence = ""
+  @State private var done = false
+  @State private var failed = false
+  @State private var paused = false
+  @State private var token = 0
+  @State private var map: Area?
+  @State private var scene: UIImage?
+  @State private var checks = 0
+  @State private var elapsed = 0
+  private let clips = ["wakeOnly","memory","private","recall","missing","start","worry","where","scene"]
+  private var offline:Bool { index >= 3 && !done }
+  private var heading:String {
+    if failed { return "Check this turn" }
+    if done { return "Alert ready" }
+    if index < 0 { return "Metro ride" }
+    return ["Voice activated","Personal memory","Private memory","Signal lost","Honest recall","Safety check","Staying calm","Finding a landmark","Nearby help"][index]
+  }
+  var body: some View {
+    VStack(alignment:.leading,spacing:14) {
+      HStack {
+        Label("Sidekick",systemImage:"waveform").font(.studio(23))
+        Spacer()
+        Label(offline ? "Offline":"Online",systemImage:offline ? "wifi.slash":"wifi")
+          .foregroundStyle(offline ? Color.gold:Color.lime).font(.studio(13))
+          .padding(10).background(Color.panel,in:Capsule())
+      }
+      HStack(spacing:4) {
+        ForEach(0..<clips.count,id:\.self) { i in
+          Capsule().fill(i <= index ? Color.lime:Color.raised).frame(height:4)
+        }
+      }
+      HStack {
+        Text("Simulator  /  Synthetic caller").eyebrow()
+        Spacer()
+        Text("₹0.00").font(.studio(13)).foregroundStyle(Color.lime)
+      }
+      Text(heading).font(.studio(32)).tracking(-1).minimumScaleFactor(0.74).lineLimit(1)
+      if done, let item = a.book.current {
+        finalCard(item)
+      } else {
+        if index == 7, let map {
+          Sketch(area:map,fix:CLLocation(latitude:map.lat,longitude:map.lon),pins:[]).frame(height:138).clipShape(RoundedRectangle(cornerRadius:18)).allowsHitTesting(false)
+          Text("Saved map · Bengaluru · © OpenStreetMap contributors").font(.studio(10,false)).foregroundStyle(Color.muted)
+        } else {
+          Signal(active:!paused && answer.isEmpty).frame(height:index < 0 ? 155:92)
+        }
+        if index < 0 {
+          Text("One conversation, even when the signal drops.").font(.studio(24))
+          Text("Follow a metro passenger from a quick memory request to a safety check inside a tunnel.").font(.studio(17,false)).foregroundStyle(Color.muted)
+        } else {
+          VStack(alignment:.leading,spacing:9) {
+            Label("CALLER",systemImage:"person.wave.2").eyebrow()
+            Text(caller.isEmpty ? "Listening…":caller).font(.studio(18,false)).fixedSize(horizontal:false,vertical:true)
+          }.card()
+          VStack(alignment:.leading,spacing:9) {
+            Label(answer.isEmpty ? "Processing on device":"Sidekick  ·  On device",systemImage:"waveform").font(.studio(13)).foregroundStyle(Color.lime)
+            Text(answer.isEmpty ? "…":answer).font(.studio(21)).fixedSize(horizontal:false,vertical:true)
+          }.id(answer).transition(.opacity)
+          if !evidence.isEmpty {
+            Label(evidence,systemImage:failed ? "exclamationmark.triangle":"checkmark.circle.fill").font(.studio(13,false))
+              .foregroundStyle(failed ? Color.gold:Color.lime)
+          }
+        }
+      }
+      Spacer(minLength:0)
+      if !done && index >= 0 && elapsed > 0 {
+        Text("Speech + routing \(elapsed) ms   ·   \(checks) checks passed").font(.studio(12,false)).foregroundStyle(Color.muted)
+      }
+      HStack {
+        Button {
+          if done || failed { token += 1 }
+          else { paused.toggle() }
+        } label: {
+          Label(done || failed ? "Replay" : paused ? "Resume" : "Pause",
+                systemImage:done || failed ? "arrow.counterclockwise":paused ? "play.fill":"pause.fill")
+            .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(Color.graphite).background(Color.lime,in:Capsule())
+        }
+        if !done && !failed {
+          Button { token += 1 } label: { Image(systemName:"arrow.counterclockwise").frame(width:44,height:44).background(Color.panel,in:Circle()) }
+        }
+      }.buttonStyle(Tactile())
+      Text("Muted preview · Simulated network and camera · No send").font(.studio(11,false)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.8)
+    }.padding(.horizontal,22).padding(.vertical,10)
+      .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+      .foregroundStyle(Color.paper).background(Color.graphite.ignoresSafeArea())
+      .preferredColorScheme(.dark).task(id:token) { await play() }
+  }
+  func finalCard(_ item:Incident) -> some View {
+    VStack(alignment:.leading,spacing:14) {
+      Label("Signal restored  ·  Same incident",systemImage:"wifi").font(.studio(14)).foregroundStyle(Color.lime)
+      VStack(alignment:.leading,spacing:12) {
+        Label("SOS draft   /   Trusted contact",systemImage:"message.fill").font(.studio(15)).foregroundStyle(Color.gold)
+        Text(item.message(location:false)).font(.studio(17,false)).fixedSize(horizontal:false,vertical:true)
+        Divider()
+        if let scene {
+          HStack {
+            Image(uiImage:scene).resizable().scaledToFit().frame(width:94).clipShape(RoundedRectangle(cornerRadius:8))
+            VStack(alignment:.leading,spacing:4) {
+              Text("Simulated camera").font(.studio(14))
+              Text("Saved locally · Not attached").font(.studio(12,false)).foregroundStyle(Color.muted)
+            }
+          }
+        }
+      }.card()
+      if let place = item.landmark { Label(place,systemImage:"mappin.and.ellipse").font(.studio(15,false)) }
+      Label("No message sent · No emergency services",systemImage:"lock.shield").font(.studio(13)).foregroundStyle(Color.gold)
+      Text("\(checks) checks passed   ·   \(a.db.notes.count) saved note   ·   \(item.photos.count) local photo").font(.studio(13,false)).foregroundStyle(Color.muted)
+    }
+  }
+  @MainActor func delay(_ ticks:Int) async throws {
+    var remaining = ticks
+    while remaining > 0 || paused {
+      try await Task.sleep(for:.milliseconds(100))
+      if !paused { remaining -= 1 }
+    }
+  }
+  @MainActor func play() async {
+    let run = Assistant(test:true)
+    a = run
+    run.feed.suite = "Metro preview"
+    run.feed.emit("Run","Start","Synthetic caller · simulator · dispatch disabled",online:false)
+    run.live = true; run.wakeArmed = true; run.online = true; run.db.speak = false
+    run.book.autoPhoto = true; run.book.autoMaps = false
+    index = -1; done = false; failed = false; paused = false; scene = nil; checks = 0
+    let grid = Area(12.975,77.595)
+    map = (try? Data(contentsOf:run.mapFolder.appending(path:grid.id+".json"))).flatMap{try? JSONDecoder().decode(Area.self,from:$0)}
+    let sign = VStack(alignment:.leading,spacing:5) {
+      Text("METRO").font(.studio(16)).foregroundStyle(.white)
+      Label("GATE 2",systemImage:"arrow.up.right").font(.studio(31)).foregroundStyle(Color.lime)
+    }.frame(width:200,height:120).background(Color(rgb:0x293663))
+    run.fixturePhoto = ImageRenderer(content:sign).uiImage?.jpegData(compressionQuality:0.9)
+    defer { for r in run.album.records { run.album.remove(r) } }
+    do {
+      try await delay(26)
+      var firstID:UUID?
+      for (i,key) in clips.enumerated() {
+        try Task.checkCancellation()
+        index = i; caller = ""; answer = ""; evidence = ""; elapsed = 0
+        if i == 3 {
+          run.simulate = true
+          run.feed.emit("Network","Signal lost","Simulated tunnel",online:false)
+        }
+        let file = try AVAudioFile(forReading:URL.documentsDirectory.appending(path:"MetroPreview/"+key+".wav"))
+        guard let buf = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:320) else { throw CocoaError(.fileReadUnknown) }
+        let start = Date()
+        let window = AudioWindow(neural:true)
+        var ended = false
+        while file.framePosition < file.length && !ended {
+          try file.read(into:buf,frameCount:320)
+          ended = window.append(buf)
+        }
+        buf.frameLength = 320
+        buf.floatChannelData![0].update(repeating:0,count:320)
+        for _ in 0..<65 where !ended { ended = window.append(buf) }
+        let samples = window.finish(waiting:i == 0)
+        guard ended, let words = await OfflineSpeech.shared.decode(samples,locale:"auto",waiting:i == 0), !words.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
+        caller = key == "private" ? "My PIN is ••••." : words
+        let speech = Date().timeIntervalSince(start)
+        run.feed.emit("Speech",i == 0 ? "Wake pipeline":"Whisper","Synthetic voice · endpoint detected",online:run.connected,ms:Int(speech*1000))
+        try await delay(9)
+        let routeStart = Date()
+        await run.acceptSpeech(words,quiet:true)
+        try Task.checkCancellation()
+        elapsed = Int((speech + Date().timeIntervalSince(routeStart))*1000)
+        let item = run.book.current
+        var pass = false
+        switch key {
+        case "wakeOnly": pass = !run.wakeArmed && VoiceCommand.wake(words) == ""; evidence = "Offline keyword detected"
+        case "memory": pass = run.db.notes.count == 1; evidence = "One note saved on this device"
+        case "private": pass = run.db.pin == "4286" && run.db.notes.count == 1; evidence = "Private digits kept out of notes and traces"
+        case "recall": pass = run.turns.last?.answer.lowercased().contains("razorpay") == true; evidence = "Matched the note from before the tunnel"
+        case "missing": pass = run.turns.last?.answer.contains("don’t know") == true; evidence = "No matching fact · No guess"
+        case "start":
+          firstID = item?.id
+          if let record = run.album.records.first { scene = UIImage(contentsOfFile:run.album.file(record,"jpg").path) }
+          pass = item?.followed == true && item?.photos.count == 1 && scene != nil
+          evidence = "Following reported · Simulated photo saved locally"
+        case "worry": pass = item?.distressed == true; evidence = "Distress in speech content · Gentle grounding"
+        case "where": pass = item?.landmark != nil; evidence = map == nil ? "Landmark saved locally":"Landmark saved · Map loaded from disk"
+        case "scene": pass = item?.requested == true && item?.id == firstID && item?.handedOff == false; evidence = "Context sufficient · SOS draft prepared"
+        default: break
+        }
+        run.feed.emit("Check",heading,pass ? evidence:"Unexpected route or output",online:run.connected,ms:elapsed,status:pass ? "passed":"failed")
+        guard pass else { throw CocoaError(.fileReadUnknown) }
+        checks += 1
+        withAnimation(.easeOut(duration:0.24)) {
+          answer = i == 0 ? VoiceCommand.greeting : run.safetyActive ? run.safetyPrompt : run.turns.last?.answer ?? ""
+        }
+        try await delay(i < 5 ? 29 : 45)
+      }
+      run.simulate = false
+      run.reconcile()
+      run.feed.emit("Network","Signal restored","Simulated reconnect · same record",online:true)
+      run.feed.emit("Run","Complete","Draft only · no dispatch",online:true)
+      done = true
+    } catch is CancellationError { return }
+    catch {
+      failed = true; answer = "Preview stopped before the next step."
+      evidence = "Could not verify this step. No message sent."
+      run.feed.emit("Run","Stopped","Audio or verification failure",online:false,status:"failed")
+    }
+  }
+}
+#endif

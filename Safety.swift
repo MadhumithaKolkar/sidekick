@@ -139,7 +139,7 @@ struct Incident: Codable, Identifiable {
       [
         "immediate danger", "in danger", "attacking", "assault", "has a knife", "has a gun",
         "threatening me", "can't breathe", "cannot breathe", "chest pain", "मदद चाहिए", "खतरे में",
-        "हमला", "khatre mein", "help me now", "this is an emergency", "send sos", "call police",
+        "हमला", "khatre mein", "help me now", "this is an emergency",
         "trying to grab", "blocking my way", "hurt me",
       ])
   }
@@ -167,7 +167,11 @@ struct Incident: Codable, Identifiable {
     guard !excluded(s), !sensitive(s), !refusesSharing(s), !contains(s,["don't take","do not","no camera","no photo","नहीं लेना","मत","mat lo","without","never","no pictures","don't record"]) else { return false }
     return ["i feel unsafe","i am feeling unsafe","i'm feeling unsafe","i am unsafe","i am in danger","i feel unsafe right now","i don't feel safe","mujhe unsafe lag raha hai","मैं असुरक्षित हूँ"].contains(s)
   }
+  static func explicitAlert(_ s:String) -> Bool {
+    s.range(of:#"^(?:please )?(?:send (?:an? )?(?:sos|s o s|s\.o\.s|alert to my (?:trusted|emergency) contact|message to my (?:trusted|emergency) contact)|(?:text|alert|message) my (?:trusted|emergency) contact|sos|sos bhejo|sos भेजो|एसओएस भेजो)(?: now| please)?$"#,options:.regularExpression) != nil
+  }
   static func starts(_ input: String) -> Bool {
+    if explicitAlert(normalized(input)) || normalized(input) == "call police" { return true }
     let s = normalized(input)
     guard !excluded(s), !contains(s,["not feeling unsafe","don't feel unsafe","do not feel unsafe","i feel safe now","i am safe now"]) else { return false }
     let words = SpeechQuality.words(s).joined(separator:" ")
@@ -211,7 +215,7 @@ struct Incident: Codable, Identifiable {
       distressed = true
       return
     }
-    if ["send sos now", "sos", "send sos", "send s.o.s", "send s o s", "help me now", "call police", "help", "एसओएस भेजो", "sos भेजो", "sos bhejo"].contains(s) {
+    if Self.explicitAlert(s) || ["send sos now", "sos", "send sos", "send s.o.s", "send s o s", "help me now", "call police", "help", "एसओएस भेजो", "sos भेजो", "sos bhejo"].contains(s) {
       sharingBlocked = false
       requested = true
       urgent = true
@@ -398,7 +402,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
     let first = begin || book.current == nil
     let wasDistressed = incident.distressed
     let wasUrgent = incident.urgent
-    let wasRequested = incident.requested
+    let wasPending = incident.pending
     if first { handsFreeSafety = fromSpeech && !isRehearsal }
     incident.hear(text, first: first)
     if incident.sharingBlocked == true || incident.paused {
@@ -432,7 +436,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
       "Turn", first ? "Safety started" : "Safety follow-up",
       blocked
         ? "Sensitive answer withheld"
-        : incident.urgent ? "Urgent · SOS prepared" : incident.step.title, online: connected,
+        : incident.pending ? "SOS pending" : incident.step.title, online: connected,
       ms: route.ms)
     feed.emit(
       "Safety", safetySaved ? "Saved locally" : "Storage failure",
@@ -442,7 +446,7 @@ struct MessagesSheet: UIViewControllerRepresentable {
       reason: "Safety · " + incident.step.title, classifyMs: route.ms,
       policy: "Report stored separately · No speech or incident text sent")
     persist()
-    let prepared = incident.requested && !wasRequested
+    let prepared = incident.pending && (!wasPending || Incident.explicitAlert(Incident.normalized(text)))
     let key = incident.promptKey(first:first, newPanic:incident.distressed && !wasDistressed,
       newUrgency:incident.urgent && !wasUrgent)
     safetyPrompt = key == "pursuitLocation"
@@ -463,7 +467,16 @@ struct MessagesSheet: UIViewControllerRepresentable {
       beginShortcut(incident)
     } else if prepared && incident.pending && incident.shortcutAttempted != true {
       feed.emit("Guard", "SOS prepared", "Review recipient, image and location before sending", online: connected)
-      if !isRehearsal && !live { reviewSOS = true }
+      if !isRehearsal && !blocked {
+        if MFMessageComposeViewController.canSendText() {
+          signalRoute("Messages","SOS draft · recipient and Send required")
+          outgoingSOS = SOSDraft(body:incident.message(location:false),image:nil,recipient:"")
+          safetyPrompt = tr("Choose your trusted contact and tap Send. Nothing has been sent yet.","अपना संपर्क चुनकर भेजें। अभी संदेश नहीं गया है।","Contact chuno aur Send dabao. Abhi message nahi gaya.")
+        } else {
+          safetyPrompt = "Messages is unavailable. Nothing was sent."
+          reviewSOS = true
+        }
+      }
     }
     if safetySpeech && !isRehearsal && (book.speak || Voice.privateOutput || manualSpeech) {
       if !live && handsFreeSafety && !reviewSOS && !incident.paused && Voice.privateOutput {
@@ -687,6 +700,13 @@ struct SafetyRoom: View {
           }.disabled(a.draft.isEmpty).accessibilityLabel("Submit answer")
         }.padding(.horizontal, 14).padding(.vertical, 5).background(Color.panel, in: Capsule())
       }.padding(.horizontal, 18).padding(.vertical, 8).background(Color.graphite)
+        .sheet(item:$a.outgoingSOS) { packet in
+          MessagesSheet(draft:packet) { result in
+            a.outgoingSOS = nil
+            a.messageOutcome(result,id:item.id)
+            a.safetyPrompt = a.safetyStatus
+          }
+        }
         .sheet(isPresented: $a.reviewSOS) { SOSReview(a: a, item: item) }
         .alert("Enable safety maps?", isPresented: $allowMap) {
           Button("Enable") {
@@ -841,6 +861,68 @@ struct SOSReview: View {
 
 #if DEBUG
 extension Assistant {
+  func mixedChecks() async {
+    guard isRehearsal else { return }
+    feed.suite = "Mixed conversation"
+    simulate = true
+    book.autoMaps = false
+    db.speak = false
+    live = true
+    wakeArmed = true
+    feed.emit("Run","Start","Offline · synthetic transcripts and JPEG · no physical actions",online:false)
+    var start = Date()
+    func check(_ name:String,_ pass:Bool,_ detail:String) {
+      feed.emit("Check",name,detail,online:false,ms:Int(Date().timeIntervalSince(start)*1000),status:pass ? "passed":"failed")
+    }
+    func say(_ words:String) async {
+      start = Date()
+      await acceptSpeech(words,quiet:true)
+    }
+    await say("Hey Sidekick")
+    check("Wake transcript",!wakeArmed && !safetyActive,"Foreground session opened · microphone bypassed")
+    await say("What is 17 plus 8?")
+    check("Arithmetic",turns.last?.answer == "25","Local calculation")
+    await say("Explain why the sky looks blue.")
+    let answer = turns.last?.answer.lowercased() ?? ""
+    check("Open question",chatHistory.count == 2 && (answer.contains("scatter") || answer.contains("wavelength")),"On-device generation · expected scattering or wavelength")
+    await say("Remember that Priya works at Razorpay")
+    check("Save a fact",db.notes.count == 1,"One note")
+    await say("Please remember that my bank PIN is zero four two six.")
+    let restored = try? JSONDecoder().decode(Store.self,from:Data(contentsOf:file))
+    check("Private digits",db.pin == "0426" && restored?.pin == db.pin && db.notes.count == 1 && turns.last?.input == "Private PIN ••••","Synthetic leading zero · persisted and masked")
+    await say("Who is Priya?")
+    check("Grounded recall",turns.last?.answer.lowercased().contains("razorpay") == true,"Known employer")
+    await say("What is my sister’s name?")
+    check("Unknown memory",turns.last?.answer.contains("don’t know") == true,"No unsupported personal facts")
+    await say("I feel unsafe")
+    let incident = book.current?.id
+    let step = book.current?.step
+    check("Safety entry",safetyActive && incident != nil,"Local incident created")
+    await say("What should I do now?")
+    check("Contextual guidance",book.current?.step == step && !safetyPrompt.isEmpty,"No invented interview answer")
+    fixturePhoto = UIGraphicsImageRenderer(size:CGSize(width:24,height:24)).jpegData(withCompressionQuality:0.75) { ctx in
+      UIColor.blue.setFill(); ctx.fill(CGRect(x:0,y:0,width:24,height:24))
+    }
+    await say("Remember that my car is parked here.")
+    let photo = Album(folder:album.folder).records.first
+    check("Parking during safety",photo?.kind == .parking && photo?.caption?.contains("parked here") == true && book.current?.photos.isEmpty == true,"Synthetic JPEG saved separately from incident")
+    await say("Where did I park my car?")
+    check("Parking recall",photo != nil && album.selection?.id == photo?.id,"Correct album record")
+    album.selection = nil
+    await say("What’s my ATM PIN?")
+    check("Private retrieval",showPin && db.pin == "0426" && book.current?.id == incident && book.current?.step == step,"Visual only · incident unchanged")
+    showPin = false
+    await say("Don't send SOS")
+    check("Refusal respected",book.current?.sharingBlocked == true && book.current?.pending == false,"Sharing blocked")
+    await say("Send an SOS")
+    check("Explicit SOS",book.current?.pending == true && outgoingSOS == nil && !reviewSOS,"Rehearsal blocks dispatch")
+    await say("Did you send the message?")
+    check("No false confirmation",safetyPrompt.contains("No confirmed send"),"No delivery claim")
+    for record in album.records { album.remove(record) }
+    fixturePhoto = nil
+    feed.emit("Run","Complete","15 synthetic inputs · no external calls",online:false)
+  }
+
   func cameraChecks() async {
     guard isRehearsal else { return }
     feed.suite = "Camera rehearsal"

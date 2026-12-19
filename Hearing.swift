@@ -18,7 +18,7 @@ actor OfflineSpeech {
     guard first < 0, samples.count >= 6400, samples.count <= 44000 else { return first }
     // Try nearby speaking rates on short invocations. Only the keyword
     // score uses resampling. Command audio stays on the original time base.
-    for rate in [9,11] {
+    for rate in [9,11,8,12] {
       let length = samples.count * rate / 10
       var adjusted = [Float](repeating:0,count:length)
       for i in 0..<length {
@@ -132,6 +132,7 @@ final class AudioWindow: @unchecked Sendable {
   private var samples = [Float]()
   private var gate = TurnGate()
   private var room = ForegroundGate()
+  private var pitchedFrames = 0
   private var power = 0.0
   private var offset = 0.0
   private var finished = false
@@ -167,7 +168,10 @@ final class AudioWindow: @unchecked Sendable {
         if let detector {
           let probability = samples.withUnsafeBufferPointer { sk_vad_frame(detector,$0.baseAddress! + $0.count - 512) }
           if probability < 0 { finished = true; return true }
-          let foreground = room.allows(power:power/512,active:active)
+          if elapsedFrames <= 16 && !active && pitchedFrames < 3 {
+            pitchedFrames += Int(samples.withUnsafeBufferPointer { sk_periodic_voice($0.baseAddress! + $0.count - 512) })
+          }
+          let foreground = room.allows(power:power/512,active:active,singleVoice:pitchedFrames >= 3)
           end = gate.speech(probability,interrupting:interrupting,foreground:foreground)
         } else { end = gate.accept(sqrt(power/320)) }
         if !gate.started && samples.count >= 32000 {

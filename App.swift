@@ -11,6 +11,16 @@ import UserNotifications
   #endif
   var body: some Scene {
     WindowGroup {
+      #if DEBUG && targetEnvironment(simulator)
+      if ProcessInfo.processInfo.arguments.contains("--metro-preview") {
+        MetroPreview()
+      } else { standardHome }
+      #else
+      standardHome
+      #endif
+    }
+  }
+  var standardHome: some View {
       Home()
         #if DEBUG
         .modifier(DemoMessage(feed: demoFeed))
@@ -22,7 +32,6 @@ import UserNotifications
           }
         #endif
       }
-    }
   }
 }
 struct Turn: Identifiable {
@@ -54,6 +63,7 @@ struct Turn: Identifiable {
   @Published var safetyActive = false
   @Published var safetySpeech = false
   @Published var safetyPrompt = ""
+  @Published var outgoingSOS: SOSDraft?
   @Published var reviewSOS = false
   var manualSpeech = false
   var handsFreeSafety = false
@@ -88,6 +98,7 @@ struct Turn: Identifiable {
   }
   #if DEBUG
   var hardwareCheck = false
+  var fixturePhoto: Data?
   #endif
   @Published var addLocation = false
   @Published var autoWake = UserDefaults.standard.object(forKey:"autoWake") as? Bool ?? true {
@@ -318,7 +329,31 @@ struct Turn: Identifiable {
       safetyTurn("I feel unsafe",begin:true,fromSpeech:spoken)
       return
     }
-    if safetyActive || Incident.starts(s) {
+    let localIntent = Router.intent(s,last:city)
+    let normalized = Incident.normalized(s)
+    let separate: Bool
+    switch localIntent {
+    case .pin, .reveal, .time, .math, .save, .recall: separate = true
+    default:
+      separate = Capture.match(s).map { $0.0 != .safety } == true ||
+        LocalReminder.parse(s) != nil ||
+        ["explain ","why is ","how does ","what is the capital of ","tell me about "].contains(where:normalized.hasPrefix)
+    }
+    let threat = Incident.starts(s)
+    if safetyActive && !threat && ["did you send it","did you send the message","did you send the sos","did you send sos","have you sent the message","was it sent","has anyone been notified"].contains(normalized), let item = book.current {
+      safetyPrompt = item.handedOff || item.shortcutCompleted == true ? "The send action finished. I can’t confirm delivery." : item.shortcutAttempted == true ? "I can’t verify the send. Check Messages before retrying." : "No confirmed send. Say send SOS to open the alert."
+      traceSentence(s,skill:"Alert status",emergency:true,reason:"Local handoff state")
+      if db.speak && !quiet && !isRehearsal { voice.say(safetyPrompt,locale) }
+      return
+    }
+    if safetyActive, !threat, let item = book.current,
+      ["what should i do","what do i do","what should i do now","can you help me","what now","what next","what do i do now","ab kya karu","अब क्या करूँ"].contains(normalized) {
+      safetyPrompt = item.guidance(replyLanguage) + " " + item.step.ask(replyLanguage)
+      traceSentence(s,skill:"Situation guidance",emergency:true,reason:"Incident state · retained current question")
+      if db.speak && !quiet && !isRehearsal { voice.say(safetyPrompt,locale) }
+      return
+    }
+    if threat || (safetyActive && !separate) {
       traceSentence(s,skill:"Safety",emergency:true,reason:safetyActive ? "Local follow-up" : "Direct report · start guidance")
       if safetyActive && Capture.match(s)?.0 == .safety {
         if cameraAllowed { await album.open(.safety, timed: true, incident: book.current?.id) }
@@ -326,8 +361,16 @@ struct Turn: Identifiable {
       }
       let previous = safetyActive ? book.current : nil
       safetyTurn(s, begin: !safetyActive, fromSpeech: spoken)
-      if cameraAllowed, book.autoPhoto == true, let item = book.current,
+      if !reviewSOS, outgoingSOS == nil, book.autoPhoto == true, let item = book.current,
          item.shouldCapture(s,previous:previous) || (live && spoken && previous == nil && Incident.directPhotoReport(s)) {
+        #if DEBUG
+        if isRehearsal, let fixturePhoto {
+          album.incidentID = item.id
+          storePhoto(fixturePhoto,kind:.safety)
+          return
+        }
+        #endif
+        guard cameraAllowed else { return }
         feed.emit("Camera", "Safety capture", "Direct report · camera enabled", online: connected)
         await album.open(.safety, timed: true, incident: item.id)
         if album.camera == nil {
@@ -372,6 +415,13 @@ struct Turn: Identifiable {
         if cameraAllowed {
           await album.open(kind, timed: timed, caption: kind == .parking || kind == .spot ? String(s.prefix(240)) : nil)
         }
+        #if DEBUG
+        if isRehearsal, let fixturePhoto, timed {
+          album.incidentID = nil
+          album.caption = String(s.prefix(240))
+          storePhoto(fixturePhoto,kind:kind)
+        }
+        #endif
         answer =
           album.camera == nil ? "Camera unavailable." : timed ? "Taking one photo on this phone." : "Use the shutter to capture when ready."
       } else if let record = album.records.first(where: { $0.kind == kind }) {
@@ -382,6 +432,8 @@ struct Turn: Identifiable {
         answer = tr(
           "I don’t have a saved photo for that.", "इसकी कोई फ़ोटो नहीं है।", "Iski photo nahi hai.")
       }
+      if safetyActive { safetyPrompt = answer }
+      if spoken && live && db.speak && !quiet && !isRehearsal { voice.say(answer,locale) }
       turns.append(Turn(input: s, answer: answer, decision: "On device · Camera"))
       db.logs.append(Log(route: "Local · Camera", ms: Int(Date().timeIntervalSince(start) * 1000)))
       persist()
@@ -511,7 +563,7 @@ struct Turn: Identifiable {
         break
       }
       reply = tr(
-        "Try “Remember that Priya works at Razorpay” or ask for the weather in Delhi.",
+        "I couldn’t generate an answer on this phone. Could you rephrase that?",
         "मुझे कुछ याद रखने को कहें या दिल्ली का मौसम पूछें।", "Kuch yaad rakhna hai? Ya Delhi ka mausam poochho.")
       let greet = s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " !?।."))
       if [
@@ -556,6 +608,7 @@ struct Turn: Identifiable {
       Turn(
         input: label, answer: reply, decision: (cloud ? "Cloud · " : "On device · ") + reason,
         cloud: cloud))
+    if safetyActive { safetyPrompt = reply }
     if spoken && live && !isRehearsal && (silent || !db.speak) {
       feed.emit("Speech","Reply withheld",db.speak ? "Private or listen-only turn" : "Muted",online:connected)
     }
@@ -573,7 +626,7 @@ struct Turn: Identifiable {
 
 struct Home: View {
   #if DEBUG
-  @StateObject var a = Assistant(test: ProcessInfo.processInfo.arguments.contains { ["--rear-check", "--airpods-check", "--showcase", "--stage", "--alert-check"].contains($0) })
+  @StateObject var a = Assistant(test: ProcessInfo.processInfo.arguments.contains { ["--rear-check", "--airpods-check", "--showcase", "--stage", "--alert-check", "--delivery-check"].contains($0) })
   #else
   @StateObject var a = Assistant()
   #endif
@@ -624,6 +677,19 @@ struct Home: View {
       }
       .task {
         #if DEBUG
+          if ProcessInfo.processInfo.arguments.contains("--delivery-check") {
+            let file = URL.documentsDirectory.appendingPathComponent("demo-recipient.txt")
+            guard a.isRehearsal, let recipient = try? String(contentsOf:file,encoding:.utf8),
+                  recipient.range(of:#"^\+91[6-9][0-9]{9}$"#,options:.regularExpression) != nil else { return }
+            do { try FileManager.default.removeItem(at:file) } catch { return }
+            a.feed.suite = "Delivery test"
+            a.demoCaption = "Delivery test"
+            a.demoLine = "Text only · No emergency"
+            try? await Task.sleep(for:.seconds(1))
+            a.demoPacket = SOSDraft(body:"SIDEKICK DELIVERY TEST. No emergency. No action needed.", image:nil, recipient:recipient)
+            a.feed.emit("Guard","Test draft","Text only · one recipient",online:false)
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--crowd-check") {
             let idle = UIApplication.shared.isIdleTimerDisabled
             UIApplication.shared.isIdleTimerDisabled = true
@@ -631,11 +697,16 @@ struct Home: View {
             for room in ["busy","loud","close"] { await Assistant(test:true).runCrowd(room) }
             return
           }
+          if ProcessInfo.processInfo.arguments.contains("--mixed-check") {
+            await Assistant(test:true).mixedChecks()
+            return
+          }
           if ProcessInfo.processInfo.arguments.contains("--offline-regression") {
             let idle = UIApplication.shared.isIdleTimerDisabled
             UIApplication.shared.isIdleTimerDisabled = true
             defer { UIApplication.shared.isIdleTimerDisabled = idle }
             await Assistant(test:true).keywordChecks()
+            await Assistant(test:true).mixedChecks()
             await Assistant(test:true).liveChecks()
             Assistant(test:true).intentTests()
             Assistant(test:true).goldenSuite()
@@ -852,7 +923,7 @@ struct Home: View {
               if result == .sent || result == .failed {
                 let words = Voice.phrase(result == .sent ? "sent":"failed","English")
                 a.demoLine = words
-                if Voice.privateOutput { a.voice.say(words,"en-IN") }
+                if !ProcessInfo.processInfo.arguments.contains("--delivery-check") && Voice.privateOutput { a.voice.say(words,"en-IN") }
               }
               if a.hardwareCheck {
                 for rec in a.album.records { a.album.remove(rec) }

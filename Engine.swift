@@ -29,6 +29,25 @@ func classify(_ input: String, last: City = .Bengaluru, camera: Bool = false) ->
   let s = input.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(
     in: CharacterSet(charactersIn: " ?!.।"))
   func any(_ parts: String...) -> Bool { parts.contains { s.contains($0) } }
+  let pinText = s.replacingOccurrences(of:#"\bp[. ]+i[. ]+n\.?\b"#,with:"pin",options:.regularExpression)
+    .replacingOccurrences(of:#"[,:\s-]+"#,with:" ",options:.regularExpression)
+  if pinText.contains("pin") || pinText.contains("पिन") {
+    let prefix = #"^(?:please )?(?:(?:can|could|would) you )?(?:(?:remember|save|store|note down|yaad rakho)(?: that)? )?(?:(?:my|the|a|mera|मेरा) )?(?:(?:bank|atm|upi|बैंक) )?(?:pin|पिन)(?: number| code)?(?: for me)?(?: is| as| hai| है)? "#
+    if let m = pinText.range(of:prefix,options:.regularExpression) {
+      let tail = String(pinText[m.upperBound...]).replacingOccurrences(of:#" (?:please|hai|है|yaad rakho|याद रखो)$"#,with:"",options:.regularExpression)
+      let names = ["zero one two three four five six seven eight nine","zero ek do teen chaar paanch chhe saat aath nau","शून्य एक दो तीन चार पाँच छह सात आठ नौ"]
+      var digits = ""
+      for part in tail.split(separator:" ") {
+        if part.allSatisfy({ $0.wholeNumberValue != nil && $0.isNumber }) {
+          digits += part.compactMap { $0.wholeNumberValue.map(String.init) }.joined()
+        } else if let n = names.compactMap({ $0.split(separator:" ").firstIndex(of:part) }).first { digits += String(n) }
+        else { digits = ""; break }
+      }
+      if (4...8).contains(digits.count) { return .pin(digits) }
+    }
+    if pinText.range(of:#"^(?:(?:please )?(?:what is|what's|show|show me|tell me|recall|do you remember) (?:my|the) (?:bank |atm |upi )?pin(?: number| i asked you to remember)?|what pin did i (?:tell|give) you)$"#,options:.regularExpression) != nil { return .reveal }
+    if pinText.contains("pin") && !s.contains("pin") { return .block }
+  }
   if let r = s.range(
     of:
       #"^(?:remember |yaad rakho )?(?:my |mera |मेरा )?(?:bank |atm )?(?:pin|पिन)(?: is| hai| है)?[ :]+(?:\d[ -]?){4,8}(?: hai| है)?$"#,

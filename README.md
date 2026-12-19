@@ -145,3 +145,9 @@ xcrun devicectl device process launch --device DEVICE_ID --terminate-existing in
 ```
 
 The debug suite ends at Qwen latency. Close the test session before normal use. The Performance tab reports detector runtime separately from the 768 ms silence window and playback latency. Cases 0–13 were used for calibration. Cases 14–17 were added for the final evaluation. These synthetic clips do not measure false activations per hour, crowd performance or accuracy for a particular person. See [iPhone results](docs/wake-regression.json) and [third-party licenses](docs/licenses).
+
+### Metro walkthrough
+
+After running setup, use `bash Dashboard/metro-preview.sh SIMULATOR_UDID` with a booted iPhone simulator and select it in Device Hub. Open [Metro traces](http://127.0.0.1:8768/#metro) on the same Mac. Replay starts a fresh rehearsal. Launch normally to return to the app.
+
+Synthetic audio passes through the keyword detector, VAD, Whisper and the app's local handlers. The simulator uses CPU decoding. Playback is muted. Connectivity changes are simulated. The camera fixture is a rendered sign, the draft stays local and the cached map appears only after the public test area has previously been saved. There is no real alert, paid request, physical location access or proof of carrier delivery in this run. Run the separate `--mixed-check` for transcript-level checks of general conversation, private digits, parking and safety context.

@@ -2,6 +2,20 @@
 #include <TargetConditionals.h>
 #include <whisper/whisper.h>
 #include <string.h>
+// Normalized autocorrelation on a 32 ms frame at 16 kHz. A coherent
+// fundamental (73–400 Hz) is evidence against treating immediate speech
+// as stationary room noise. This never triggers a command or replaces VAD.
+int sk_periodic_voice(const float *s) {
+    double energy[513] = {0};
+    for (int i=0;i<512;i++) energy[i+1]=energy[i]+s[i]*s[i];
+    if (energy[512] < 0.0012) return 0;
+    for (int lag=40;lag<=220;lag++) {
+        double dot=0;
+        for (int i=lag;i<512;i++) dot+=s[i]*s[i-lag];
+        if (dot>0 && dot*dot>0.94*0.94*energy[512-lag]*(energy[512]-energy[lag])) return 1;
+    }
+    return 0;
+}
 void *sk_speech_cpu(const char *path) {
     struct whisper_context_params p = whisper_context_default_params();
     p.use_gpu = false;

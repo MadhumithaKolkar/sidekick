@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let runs=[],active=null,base=null,view='trace',filter='All',selected=null,follow=false,prev='',jump=false;
+let runs=[],active=null,base=null,view='evidence',filter='All',selected=null,follow=false,prev='',jump=false;
 const checks=r=>r.filter(x=>x.kind==='Check');
 const passes=r=>checks(r).filter(x=>x.status==='passed').length;
 const turns=r=>r.filter(x=>x.kind==='Turn');
@@ -37,6 +37,7 @@ function switchMode(next){
  const list=historyForMode();
  const target=follow?(list.find(r=>turns(r).length)||list[0]):(list.find(r=>id(r)===remembered)||list[0]);
  if(target)select(id(target));else{active=null;show()}
+ if(!follow){view='evidence';show()}
 }
 function qualityPanel(){
  const data=preview?Array.from({length:10},(_,i)=>({status:i>=8?'failed':'observed',route:i>=8?'Cloud':'Local',ms:i>=6?1800:300})):
@@ -67,13 +68,17 @@ function qualityPanel(){
 }
 
 function show(){
+ if(view==='metro'){
+   const replay=runs.find(g=>name(g)==='Metro preview');
+   if(replay){metroPanel(replay);return}
+ }
  const r=current(),live=mode==='live';
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
  document.querySelectorAll('[data-tab]').forEach(b=>b.hidden=live&&!['trace','performance'].includes(b.dataset.tab));
  $('historyTitle').textContent=live?'LIVE SESSIONS':'COMPLETED RUNS';
- const source=globalThis.location?.port==='8765'?'Simulator':globalThis.location?.port==='8767'?'iPhone traces':'Local traces';
+ const source=['8765','8768'].includes(globalThis.location?.port)?'Simulator':globalThis.location?.port==='8767'?'iPhone traces':'Local traces';
  $('scope').textContent=source+(live?' · conversations':' · completed tests');
- $('export').hidden=['performance','quality'].includes(view)||!r;
+ $('export').hidden=['performance','quality','evidence'].includes(view)||!r;
  $('live').hidden=!live;
  $('live').classList.toggle('active',follow);
  $('runs').innerHTML=historyForMode().map(t=>'<button data-id="'+esc(id(t))+'" class="'+(t===r?'active':'')+'">'+esc(name(t))+'<small>'+esc(date(t))+' · '+(checks(t).length?passes(t)+'/'+checks(t).length:turns(t).length+' turns')+'</small></button>').join('');
@@ -111,6 +116,9 @@ function show(){
   } else intentPanel(r);
  }else if(view==='evidence'){
  const specs=[
+ ['P1 · Mixed requests','Mixed conversation','15 transcript inputs. Open question, private memory, safety, parking and alert status. Synthetic photo.'],
+ ['P1 · Wake word','Wake word','Recorded fixtures include wake and rejection cases. Test a new speaker live.'],
+ ['P1 · Overlapping voices','Crowd close','Synthetic background speech, interruptions and safety actions.'],
  ['P1 · Live voice','Hands-free voice','Synthetic audio through the on-device endpoint, transcription and safety flow. No hardware dispatch.'],
  ['P1 · Safety workflow','Panic and handoff','Interruption, grounding, landmark and test draft. Check the separate Messages result.'],
  ['P1 · Camera','Physical rear camera','Real capture and local reload on a staged target.'],
@@ -124,21 +132,40 @@ function show(){
  ['P5 · Interruption','Interruption','Synthetic input stops a muted prompt. Includes clip lead-in.'],
  ['P5 · Speech','Neural voices','Decoder timings exclude endpointing and voice onset.']
  ];
+ const latest=suite=>runs.find(g=>name(g)===suite&&complete(g));
+ const mixed=latest('Mixed conversation'),delivery=latest('Delivery test'),safety=latest('Offline safety');
+ const accepted=delivery?.some(t=>t.action==='Messages result'&&t.reason.startsWith('Messages accepted'));
+ const evidence=specs.map(x=>latest(x[1])).filter(Boolean);
+ const failed=evidence.flatMap(g=>checks(g).filter(c=>c.status==='failed').map(c=>[g,c]));
+ const inspect=(g,caption)=>'<button data-inspect="'+esc(id(g))+'">'+esc(caption)+' ↗</button>';
+ const score=g=>g&&checks(g).length?passes(g)+' / '+checks(g).length:'—';
+ $('title').textContent='Judge view';
+ $('meta').textContent=source+' · LATEST COMPLETED RUN PER SUITE';
+ $('metrics').innerHTML=metric('Mixed requests',score(mixed),'Synthetic input checks')+
+   metric('Offline safety',score(safety),'Memory and signal changes')+
+   metric('Failed checks',failed.length,evidence.length+' of '+specs.length+' suites available')+
+   metric('Messages',accepted?'Accepted':delivery?'Check result':'Unverified','Supervised test · delivery unknown');
+ $('timeline').innerHTML='<h2>Five-minute walkthrough</h2><div class="judgeFlow">'+
+   [['01','Switch tasks','Mixed conversation','Ask an original question. Save a sample PIN, then ask to remember where the car is parked.'],
+    ['02','Lose signal','Offline safety','Recall a known fact and an unknown one. Restore signal and inspect the route.'],
+    ['03','Block a bad action','SOS guard','Show a replay or expired alert blocked before a send.'],
+    ['04','Inspect a failure','Wake word','Open a missed input, then compare the same check under Regression.']].map(([n,title,suite,hint])=>'<article><div class="small">'+n+' · '+title+'</div><p>'+hint+'</p>'+(latest(suite)?inspect(latest(suite),suite):'Awaiting run')+'</article>').join('')+'</div>';
+ const blockers=failed.length?'<h2>Investigate first</h2>'+table(['Suite','Failed check','Verifier'],failed.map(([g,t])=>'<tr><td>'+inspect(g,name(g))+'</td><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td></tr>')):'';
  const rows=specs.map(([area,suite,detail])=>{
    const run=runs.find(g=>name(g)===suite && g.some(e=>e.action==='Complete'));
    if(!run)return '<tr><td>'+esc(area)+'</td><td>'+esc(suite)+'</td><td>Not run</td><td>'+esc(detail)+'</td></tr>';
    const total=checks(run).length,good=passes(run);
    const links='<button data-inspect="'+esc(id(run))+'">'+esc(suite)+' ↗</button><div class="sub">'+esc(date(run))+'</div>';
    const failures=checks(run).filter(e=>e.status==='failed').map(e=>e.action);
-   return '<tr><td>'+esc(area)+'</td><td>'+links+'</td><td>'+pill(good+' / '+total,good===total?'good':'bad')+'</td><td>'+esc(detail)+(failures.length?'<div>'+esc(failures.join(', '))+'</div>':'')+'</td></tr>';
+   return '<tr><td>'+esc(area)+'</td><td>'+links+'</td><td>'+(total?pill(good+' / '+total,good===total?'good':'bad'):pill('Unscored'))+'</td><td>'+esc(detail)+(failures.length?'<div>'+esc(failures.join(', '))+'</div>':'')+'</td></tr>';
  });
- $('pane').innerHTML='<h2>Latest completed runs</h2><p class="sub">Each row links to its own run. Checks measure different behaviors and do not predict a judge score.</p>'+table(['Rubric','Evidence','Passed','Scope'],rows);
+ $('pane').innerHTML=blockers+'<h2>Evidence limits</h2><p class="sub">Synthetic checks exclude real microphone reliability. Use Performance for stage latency and Live evals for actual routing. Verify the ₹1 goal on a separate 15-turn connected run. '+(delivery?inspect(delivery,'Messages trace'):'')+'</p><h2>Latest completed runs</h2><p class="sub">Each row links to its own run. Checks measure different behaviors and do not predict a judge score.</p>'+table(['Rubric','Evidence','Passed','Scope'],rows);
  }else if((live||name(r)==='Hands-free voice')&&view==='trace'&&r.some(t=>t.kind==='Sentence')){sentencePanel(r)
  }else if(view==='trace'){
  const list=r.filter(t=>!['Check','Run'].includes(t.kind)).filter(t=>filter==='All'||(filter==='Routes'?['Route','Policy','Intent','Guard'].includes(t.kind):filter==='Safety'?t.kind==='Safety'||t.action.startsWith('Safety'):filter==='Memory'?/memory|private|recall/i.test(t.action):filter==='Cloud'?t.route==='Cloud':filter==='Offline'?!t.online:t.kind==='Speech'));
  $('pane').innerHTML='<div class="line"><div class="filter">'+['All','Routes','Memory','Safety','Cloud','Offline','Speech'].map(f=>'<button data-filter="'+f+'" class="'+(filter===f?'selected':'')+'">'+f+'</button>').join('')+'</div><span class="sub">'+list.length+' events · newest first</span></div>'+table(['Event','Decision','Signal','Route','Reason','Time'],list.reverse().map(t=>'<tr id="step'+t.step+'" class="'+(selected===t.step?'focus':'')+'"><td>'+esc(t.kind)+' <span class="sub">#'+t.step+'</span></td><td>'+esc(t.action)+'</td><td>'+pill(t.online?'Online':'Offline',t.online?'':'warn')+'</td><td>'+pill(t.route,t.route==='Cloud'?'warn':'good')+'</td><td>'+esc(t.reason)+(t.status==='failed'?' '+status('failed'):'')+'</td><td>'+latency(t.ms)+'</td></tr>'));
  }else if(view==='checks'){
- $('pane').innerHTML=tests.length?(name(r)==='Offline intent'?'<p class="sub">'+esc(r.find(t=>t.action==='Complete')?.reason??'Running')+'</p>':'')+table(['Test case','What was verified','Result'],tests.map(t=>'<tr><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td><td>'+status(t.status)+'</td></tr>')):'<div class="empty">Live conversations are unscored. Run an offline suite to verify behavior.</div>';
+ $('pane').innerHTML=tests.length?(name(r)==='Offline intent'?'<p class="sub">'+esc(r.find(t=>t.action==='Complete')?.reason??'Running')+'</p>':'')+table(['Test case','What was verified','Result','Time'],tests.map(t=>'<tr><td>'+esc(t.action)+'</td><td>'+esc(t.reason)+'</td><td>'+status(t.status)+'</td><td>'+latency(t.ms)+'</td></tr>')):'<div class="empty">Live conversations are unscored. Run an offline suite to verify behavior.</div>';
  }else{
  const others=runs.filter(t=>id(t)!==active && name(t)===name(r) && t.some(e=>e.action==='Complete'));
  const b=others.find(t=>id(t)===base)||others.find(t=>t[0].time<r[0].time)||others[0];
@@ -155,6 +182,7 @@ function select(run){active=run;selected=base=null;filter='All';intentFilter=rou
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
+ if(view==='metro'){view='evidence';if(d.mode){switchMode(d.mode);return}}
  if(d.history){archive=!archive;show();return}
  if(d.fresh){
   if(mode==='live'){localStorage.setItem('freshAfter',String(Math.max(...runs.filter(liveRun).flatMap(r=>r.map(t=>t.time)),0)));prev='';active=null;follow=true}
@@ -162,7 +190,7 @@ document.onclick=e=>{
  }
  if(d.mode){switchMode(d.mode);return}
  if(d.preview){preview=!preview;show();return}
- if(d.inspect){follow=false;select(d.inspect);return}
+ if(d.inspect){follow=false;select(d.inspect);if(checks(current()).length){view='checks';show()}return}
  if(d.routing){routerFilter=d.routing;show();return}
  if(d.id){follow=false;select(d.id)}
  if(d.intent){intentFilter=d.intent;show();return}
@@ -192,7 +220,7 @@ async function poll(){
  if(follow){const latest=runs.find(freshLive);if(latest)active=id(latest)}
  if(!current()||liveRun(current())!==(mode==='live')){
    const list=historyForMode();active=list[0]?.[0].run;
-   if(view!=='quality'&&view!=='performance') view=mode==='offline'?'checks':'trace';
+   if(view!=='metro'&&view!=='quality'&&view!=='performance'&&view!=='evidence') view=mode==='offline'?'checks':'trace';
  }
  if(openRouting&&runs.length){pickRouting();openRouting=false}
  if(openIntent&&runs.length){pickIntent();openIntent=false}
@@ -214,6 +242,21 @@ function pickIntent(){
  if(target)active=id(target);
  follow=false;view='intent';intentFilter='all';
 }
+function metroPanel(r){
+ active=id(r);
+ const events=checks(r),done=complete(r),latest=r.at(-1),end=latest.action==='Stopped';
+ $('scope').textContent='iPhone Simulator · Synthetic audio';
+ $('title').textContent='Metro safety walkthrough';
+ $('meta').textContent=label(r)+' / '+(done?'Complete':end?'Stopped':'Running');
+ $('export').hidden=false;$('live').hidden=true;
+ $('historyTitle').textContent='PREVIEW HISTORY';
+ $('runs').innerHTML=runs.filter(g=>name(g)==='Metro preview').map(g=>'<button data-id="'+esc(id(g))+'">'+esc(date(g))+'<small>'+passes(g)+' passed · '+(complete(g)?'Complete':g===r&&!end?'Running':'Incomplete')+'</small></button>').join('');
+ $('metrics').innerHTML=metric('Checks passed',passes(r)+' / 9','Synthetic caller')+metric('Signal',latest.online?'Online':'Offline','Simulated connection')+metric('Cloud calls',cloud(r).length,'Model and service requests')+metric('Cost',cost(r),'On-device computation');
+ $('timeline').innerHTML='<div class="line"><h2>'+esc(done?'SOS draft ready · No message sent':end?'Verification stopped':latest.action)+'</h2>'+pill(done?'Complete':end?'Stopped':'Following simulator',end?'bad':'good')+'</div><p class="sub">'+esc(latest.reason)+'</p>';
+ $('pane').innerHTML='<h2>Verified steps</h2>'+table(['Step','Network','Evidence','Audio + routing','Result'],events.slice().reverse().map(t=>'<tr><td>'+esc(t.action)+'</td><td>'+pill(t.online?'Online':'Offline')+'</td><td>'+esc(t.reason)+'</td><td>'+latency(t.ms)+'</td><td>'+status(t.status)+'</td></tr>'))+'<p class="sub">Simulator processing includes offline recognition. Camera input is synthetic. No audio, PIN or incident text is exported.</p>';
+ document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('sel',false));
+}
+if(globalThis.location?.hash==='#metro')view='metro';
 if(globalThis.location?.hash==='#performance')view='performance';
 if(globalThis.location?.hash==='#live'){mode='live';follow=true}
 if(globalThis.location?.hash==='#quality')view='quality';
